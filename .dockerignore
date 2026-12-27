@@ -1,0 +1,11 @@
+.git
+node_modules
+**/node_modules
+dist
+**/dist
+dev-dist
+.env*
+data
+*.db*
+coverage
+docs

@@ -1,0 +1,35 @@
+[tools]
+node = "24.15.0"
+pnpm = "10.30.3"
+
+[tasks.install]
+description = "Install workspace dependencies"
+run = "pnpm install --frozen-lockfile"
+
+[tasks.dev]
+description = "Run server and web dev servers concurrently"
+run = "pnpm run dev"
+
+[tasks.lint]
+description = "Run ESLint across all packages"
+run = "pnpm run lint"
+
+[tasks.typecheck]
+description = "Run TypeScript typechecks across all packages"
+run = "pnpm run typecheck"
+
+[tasks.test]
+description = "Run unit and integration tests across all packages"
+run = "pnpm run test"
+
+[tasks.build]
+description = "Build shared, server, and web packages"
+run = "pnpm run build"
+
+[tasks.audit]
+description = "Audit dependencies for high/critical vulnerabilities"
+run = "pnpm run audit"
+
+[tasks.check]
+description = "Run lint, typecheck, test, build, and dependency audit"
+depends = ["lint", "typecheck", "test", "build", "audit"]

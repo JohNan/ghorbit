@@ -1,0 +1,38 @@
+services:
+  ghorbit:
+    build: .
+    container_name: ghorbit
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      - "127.0.0.1:${GHORBIT_PORT:-3000}:3000"
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - "no-new-privileges:true"
+    tmpfs:
+      - "/tmp:rw,noexec,nosuid,size=64m"
+    env_file:
+      - .env
+    # Pin container-internal paths so host-side mount/port values in .env
+    # do not override the container runtime paths.
+    environment:
+      GHORBIT_DATA_DIR: /data
+      WORKSPACE_DIR: /workspace
+      GHORBIT_PORT: "3000"
+      GHORBIT_HOST: "0.0.0.0"
+    volumes:
+      - "${GHORBIT_DATA_DIR:-./data}:/data"
+      - "${WORKSPACE_DIR:-~/projects}:/workspace"
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    # Option A (Recommended): Uncomment to share an external Docker network with Orbit.
+    # networks:
+    #   - orbit-net
+
+# Option A (Recommended): Create once with `docker network create orbit-net`
+# and attach Orbit's backend service to the same network.
+# networks:
+#   orbit-net:
+#     external: true
