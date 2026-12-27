@@ -1,0 +1,182 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: dark;
+  --gho-canvas: #0b0f17;
+  --gho-surface: #111827;
+  --gho-surface-elevated: #161f30;
+  --gho-border: #1e293b;
+  --gho-border-strong: #334155;
+  --gho-accent: #6366f1;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--gho-canvas);
+    color: #e2e8f0;
+    font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+  }
+
+  /* Crisp dark scrollbars */
+  ::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: #0b0f17;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: #263244;
+    border-radius: 9999px;
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: #334155;
+  }
+}
+
+.gho-mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.gho-surface {
+  background-color: var(--gho-surface);
+  border: 1px solid var(--gho-border);
+}
+
+.gho-markdown {
+  color: #cbd5e1;
+  font-size: 0.875rem;
+  line-height: 1.6;
+  word-break: break-word;
+}
+
+.gho-markdown > :first-child {
+  margin-top: 0;
+}
+
+.gho-markdown > :last-child {
+  margin-bottom: 0;
+}
+
+.gho-markdown h1,
+.gho-markdown h2,
+.gho-markdown h3,
+.gho-markdown h4 {
+  color: #f1f5f9;
+  font-weight: 600;
+  margin-top: 1rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.35;
+}
+
+.gho-markdown h1 {
+  font-size: 1.125rem;
+  border-bottom: 1px solid #1e293b;
+  padding-bottom: 0.25rem;
+}
+
+.gho-markdown h2 {
+  font-size: 1rem;
+}
+
+.gho-markdown h3 {
+  font-size: 0.925rem;
+}
+
+.gho-markdown p,
+.gho-markdown ul,
+.gho-markdown ol,
+.gho-markdown blockquote,
+.gho-markdown pre,
+.gho-markdown table {
+  margin-top: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.gho-markdown ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+}
+
+.gho-markdown ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+}
+
+.gho-markdown li {
+  margin-top: 0.2rem;
+}
+
+.gho-markdown a {
+  color: #818cf8;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.gho-markdown a:hover {
+  color: #a5b4fc;
+}
+
+.gho-markdown code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  font-size: 0.8em;
+  background-color: #1e293b;
+  color: #e2e8f0;
+  padding: 0.125rem 0.35rem;
+  border-radius: 0.25rem;
+}
+
+.gho-markdown pre {
+  background-color: #090d14;
+  border: 1px solid #1e293b;
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  overflow-x: auto;
+}
+
+.gho-markdown pre code {
+  background-color: transparent;
+  padding: 0;
+  font-size: 0.8rem;
+}
+
+.gho-markdown blockquote {
+  border-left: 3px solid #334155;
+  padding-left: 0.75rem;
+  color: #94a3b8;
+}
+
+.gho-markdown table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.8rem;
+}
+
+.gho-markdown th,
+.gho-markdown td {
+  border: 1px solid #1e293b;
+  padding: 0.375rem 0.625rem;
+  text-align: left;
+}
+
+.gho-markdown th {
+  background-color: #161f30;
+  color: #f1f5f9;
+  font-weight: 600;
+}
+
+.gho-markdown hr {
+  border: 0;
+  border-top: 1px solid #1e293b;
+  margin: 0.75rem 0;
+}
+
+.gho-markdown input[type="checkbox"] {
+  margin-right: 0.4rem;
+  accent-color: #6366f1;
+}
