@@ -7,5 +7,6 @@ dev-dist
 .env*
 data
 *.db*
+*.tsbuildinfo
 coverage
 docs
