@@ -11,8 +11,8 @@ export default defineConfig({
       registerType: "autoUpdate",
       includeAssets: ["icon.svg", "icon-maskable.svg"],
       manifest: {
-        name: "ghorbit",
-        short_name: "ghorbit",
+        name: "ghOrbit",
+        short_name: "ghOrbit",
         description: "Developer command center for GitHub pull requests, releases, issues, and workflows.",
         theme_color: "#0b0f17",
         background_color: "#0b0f17",

@@ -65,6 +65,7 @@ interface ActionQueueViewProps {
   dependabotPrs: PullRequest[];
   groups: RepoGroup[];
   orbitEnabled: boolean;
+  orbitPublicUrl?: string | null;
   searchQuery?: string;
   onMergePr: (repo: string, number: number, method: MergeMethod) => Promise<unknown>;
   onBulkMergeDependabot: (
@@ -105,6 +106,7 @@ export function ActionQueueView({
   dependabotPrs,
   groups,
   orbitEnabled,
+  orbitPublicUrl,
   searchQuery = "",
   onMergePr,
   onBulkMergeDependabot,
@@ -341,7 +343,9 @@ export function ActionQueueView({
                   <VisibilityBadge isPrivate={pr.repoIsPrivate} />
                   <CiBadge state={pr.ciState} compact />
                   <ReviewBadge decision={pr.reviewDecision} />
-                  {orbitEnabled && <OrbitSessionBadge session={pr.orbitSession} />}
+                  {orbitEnabled && (
+                    <OrbitSessionBadge session={pr.orbitSession} orbitPublicUrl={orbitPublicUrl} />
+                  )}
                   <GroupChips groupIds={pr.repoGroups} groups={groups} />
                 </div>
                 <div>
@@ -474,7 +478,9 @@ export function ActionQueueView({
                   )}
                   <CiBadge state={pr.ciState} compact />
                   <ReviewBadge decision={pr.reviewDecision} />
-                  {orbitEnabled && <OrbitSessionBadge session={pr.orbitSession} />}
+                  {orbitEnabled && (
+                    <OrbitSessionBadge session={pr.orbitSession} orbitPublicUrl={orbitPublicUrl} />
+                  )}
                   <GroupChips groupIds={pr.repoGroups} groups={groups} />
                 </div>
                 <div>
@@ -651,7 +657,12 @@ export function ActionQueueView({
                           {repo.latestRelease.tagName}
                         </span>
                       ))}
-                    {orbitEnabled && <OrbitSessionBadge session={repo.orbitSession} />}
+                    {orbitEnabled && (
+                      <OrbitSessionBadge
+                        session={repo.orbitSession}
+                        orbitPublicUrl={orbitPublicUrl}
+                      />
+                    )}
                     <GroupChips groupIds={repo.groups} groups={groups} />
                   </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">

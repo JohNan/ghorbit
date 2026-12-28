@@ -2,15 +2,15 @@
 layout: home
 
 hero:
-  name: "ghorbit"
+  name: "ghOrbit"
   text: "GitHub Operations Command Center"
   tagline: "Self-hosted single-pane triage for pull requests, Dependabot bulk merges, releases, workflow_dispatch pipelines, and optional Orbit AI agent dispatch."
   image:
     src: /logo.svg
-    alt: ghorbit Logo
+    alt: ghOrbit Logo
   actions:
     - theme: brand
-      text: Why ghorbit?
+      text: Why ghOrbit?
       link: /guide/what-is-ghorbit
     - theme: alt
       text: Get Started
@@ -46,25 +46,25 @@ features:
     details: Built on Node 24's built-in node:sqlite—no native C++ bindings. Runs non-root (UID 1000) with a read-only root filesystem, cap_drop ALL, no-new-privileges, localhost binding, and strict CSP.
 ---
 
-![ghorbit Action Queue and Release Dashboard](/diagrams/dashboard-preview.svg)
+![ghOrbit Action Queue and Release Dashboard](/diagrams/dashboard-preview.svg)
 
-## Why ghorbit?
+## Why ghOrbit?
 
 Maintaining dozens of repositories through GitHub's standard web UI means opening tab after tab just to check which PRs are green, which Dependabot bumps are ready to merge, which repos have unreleased commits or draft releases, and which CI runs failed.
 
-**ghorbit** collapses that multi-repo loop into a single fast, installable PWA backed by a local SQLite cache:
+**ghOrbit** collapses that multi-repo loop into a single fast, installable PWA backed by a local SQLite cache:
 
 1. **Triage by action, not by repo** — Open `/` and immediately see what is ready to merge, broken, ready to release, or waiting on an issue response.
 2. **Clear bot noise safely** — Group Dependabot PRs per repo and batch-merge only non-draft, green-CI, conflict-free updates with one click.
 3. **Never miss a release** — Track unreleased commits, draft releases, and pre-releases awaiting promotion across your entire portfolio, and trigger parameterized GitHub Actions workflows without leaving the drawer.
-4. **Stay standalone or pair with Orbit** — Run `ghorbit` completely standalone against GitHub, or connect it to [Orbit](https://johnan.github.io/orbit/) to hand off reviews, conflict resolution, and issue fixes directly to an AI coding agent.
+4. **Stay standalone or pair with Orbit** — Run ghOrbit completely standalone against GitHub, or connect it to [Orbit](https://johnan.github.io/orbit/) to hand off reviews, conflict resolution, and issue fixes directly to an AI coding agent.
 
 <div class="terminal-window">
   <div class="terminal-header">
     <span class="terminal-dot red"></span>
     <span class="terminal-dot yellow"></span>
     <span class="terminal-dot green"></span>
-    <span class="terminal-title">ghorbit — Docker Compose quick start</span>
+    <span class="terminal-title">ghOrbit — Docker Compose quick start</span>
   </div>
   <div class="terminal-body">
     <span class="terminal-comment"># 1. Configure fine-grained PAT and host paths</span><br/>

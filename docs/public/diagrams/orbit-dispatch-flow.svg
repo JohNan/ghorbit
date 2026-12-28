@@ -32,7 +32,7 @@
 
   <!-- Header -->
   <text x="460" y="34" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="18" font-weight="700">Orbit AI Agent Dispatch Pipeline</text>
-  <text x="460" y="54" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Optional integration connecting a ghorbit PR or issue action directly to a live agy PTY session</text>
+  <text x="460" y="54" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">Optional integration connecting a ghOrbit PR or issue action directly to a live agy PTY session</text>
 
   <!-- STEP 1 Card -->
   <rect x="28" y="80" width="198" height="242" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.3"/>
@@ -116,7 +116,7 @@
   <rect x="708" y="96" width="54" height="18" rx="9" fill="#064e3b"/>
   <text x="735" y="108.5" text-anchor="middle" class="mono" fill="#34d399" font-size="9.5" font-weight="700">STEP 4</text>
   <text x="708" y="133" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Live Session Badge</text>
-  <text x="708" y="150" class="sans" fill="#94a3b8" font-size="10.5">Surfaced back in ghorbit:</text>
+  <text x="708" y="150" class="sans" fill="#94a3b8" font-size="10.5">Surfaced back in ghOrbit:</text>
 
   <rect x="708" y="168" width="170" height="48" rx="8" fill="#141d33" stroke="#10b981" stroke-opacity="0.5" stroke-width="1"/>
   <circle cx="726" cy="186" r="4" fill="#10b981"/>

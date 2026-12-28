@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 500" width="100%" role="img" aria-labelledby="sa-title sa-desc" fill="none">
-  <title id="sa-title">ghorbit System Architecture</title>
-  <desc id="sa-desc">End-to-end topology showing Desktop Browser and Mobile PWA connecting via Caddy HTTPS reverse proxy to the hardened ghorbit Docker container, backed by node:sqlite and /workspace, communicating with the GitHub API and optional Orbit backend.</desc>
+  <title id="sa-title">ghOrbit System Architecture</title>
+  <desc id="sa-desc">End-to-end topology showing Desktop Browser and Mobile PWA connecting via Caddy HTTPS reverse proxy to the hardened ghOrbit Docker container, backed by node:sqlite and /workspace, communicating with the GitHub API and optional Orbit backend.</desc>
   <defs>
     <radialGradient id="sa-glow-a" cx="20%" cy="15%" r="55%">
       <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.10"/>
@@ -68,7 +68,7 @@
   <rect x="36" y="188" width="848" height="190" rx="14" fill="#0d1322" stroke="#334155" stroke-width="1.4"/>
   <rect x="36" y="188" width="848" height="4" rx="2" fill="url(#sa-container-top)"/>
 
-  <text x="56" y="213" class="sans" fill="#a5b4fc" font-size="12" font-weight="700" letter-spacing="0.6">GHORBIT DOCKER CONTAINER</text>
+  <text x="56" y="213" class="sans" fill="#a5b4fc" font-size="12" font-weight="700" letter-spacing="0.6">ghOrbit DOCKER CONTAINER</text>
 
   <!-- Hardening Pills -->
   <rect x="444" y="199" width="128" height="20" rx="10" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
@@ -107,7 +107,7 @@
   <!-- Row 2 Storage & Mounts -->
   <rect x="56" y="314" width="418" height="50" rx="10" fill="#141d33" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1.2"/>
   <text x="74" y="336" class="sans" fill="#fbbf24" font-size="12.5" font-weight="700">Built-in node:sqlite</text>
-  <text x="210" y="336" class="mono" fill="#e2e8f0" font-size="10.5">/data/ghorbit.db (WAL volume)</text>
+  <text x="210" y="336" class="mono" fill="#e2e8f0" font-size="10.5">/data/ghorbit.sqlite (WAL volume)</text>
   <text x="74" y="353" class="sans" fill="#94a3b8" font-size="10">Repos, PRs, issues, releases, groups, snoozes &amp; sync state</text>
 
   <rect x="488" y="314" width="376" height="50" rx="10" fill="#141d33" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2"/>

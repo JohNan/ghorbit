@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 200" fill="none" role="img" aria-labelledby="gho-icon-title">
-  <title id="gho-icon-title">ghorbit app icon</title>
+  <title id="gho-icon-title">ghOrbit app icon</title>
   <defs>
     <linearGradient id="gho-icon-planet-grad" x1="0%" y1="0%" x2="100%" y2="100%">
       <stop offset="0%" stop-color="#6366F1" />
@@ -21,7 +21,7 @@
   <rect width="200" height="200" rx="42" fill="#0b0f17"/>
   <rect x="3" y="3" width="194" height="194" rx="39" stroke="#1e293b" stroke-width="4"/>
 
-  <!-- ghorbit Emblem (scaled 0.92 for tile breathing room, bolder strokes for small sizes) -->
+  <!-- ghOrbit Emblem (scaled 0.92 for tile breathing room, bolder strokes for small sizes) -->
   <g transform="translate(100 100) scale(0.92) translate(-100 -100)">
     <path d="M 30 100 C 30 65, 170 65, 170 100" stroke="url(#gho-icon-ring-grad)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="1 10" opacity="0.6"/>
     <circle cx="100" cy="100" r="48" fill="#0F172A" stroke="url(#gho-icon-planet-grad)" stroke-width="5.5" filter="url(#gho-icon-glow)"/>

@@ -1,8 +1,8 @@
 # System Architecture & Security
 
-`ghorbit` is structured as a minimal TypeScript monorepo with zero native runtime addons, designed for safe, single-container self-hosting.
+ghOrbit is structured as a minimal TypeScript monorepo with zero native runtime addons, designed for safe, single-container self-hosting.
 
-![ghorbit system architecture](/diagrams/system-architecture.svg)
+![ghOrbit system architecture](/diagrams/system-architecture.svg)
 
 ## Monorepo Layout
 
@@ -35,9 +35,9 @@ ghorbit/
 
 ## Zero-Native-Addon Storage (`node:sqlite`)
 
-`ghorbit` uses Node 24's built-in `node:sqlite` (`DatabaseSync`)—requiring **no** `better-sqlite3`, `node-gyp`, Python, or C++ compiler toolchain.
+ghOrbit uses Node 24's built-in `node:sqlite` (`DatabaseSync`)—requiring **no** `better-sqlite3`, `node-gyp`, Python, or C++ compiler toolchain.
 
-The database lives at `<GHORBIT_DATA_DIR>/ghorbit.db` (`/data/ghorbit.db` in Docker) and configures:
+The database lives at `<GHORBIT_DATA_DIR>/ghorbit.sqlite` (`/data/ghorbit.sqlite` in Docker) and configures:
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -50,7 +50,7 @@ Core tables:
 - `repos`, `repo_groups`, `repo_group_assignments` — Portfolio metadata, pinning/muting, ETag cache, and group relations (`ON DELETE CASCADE`). First boot seeds 5 default groups (`home-assistant`, `mobile`, `web`, `infra-tools`, `other`).
 - `pull_requests`, `issues`, `releases`, `release_workflows` — Synced GitHub state indexed by update/creation time.
 - `triage_state` — Timed (`snoozed_until`) and activity-triggered (`snooze_until_activity`, `snoozed_remote_updated_at`) snoozes.
-- `orbit_dispatches` — Audit history of sent and failed Orbit prompts.
+- `orbit_dispatches` — Audit history of sent and failed [Orbit](https://johnan.github.io/orbit/) prompts.
 - `sync_runs` & `meta` — Sync history, rate-limit telemetry, and global `lastSeenAt` marker.
 
 ## Workbox PWA Service Worker

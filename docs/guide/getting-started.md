@@ -1,6 +1,6 @@
 # Getting Started
 
-Run `ghorbit` locally for development or deploy it in a hardened Docker container in minutes.
+Run ghOrbit locally for development or deploy it in a hardened Docker container in minutes.
 
 ## Prerequisites
 
@@ -23,7 +23,7 @@ Create a **Fine-grained personal access token** scoped to your target user or or
 | `Actions` | **Read & Write** | Workflow YAML discovery, run history, `workflow_dispatch`, rerun failed CI |
 
 ::: warning Disallowed Permissions
-Explicitly **do NOT grant** `Administration`, `Secrets`, `Variables`, `Webhooks`, `Deployments`, or any Organization-level permissions. `ghorbit` does not require them and enforces least privilege.
+Explicitly **do NOT grant** `Administration`, `Secrets`, `Variables`, `Webhooks`, `Deployments`, or any Organization-level permissions. ghOrbit does not require them and enforces least privilege.
 :::
 
 ## 2. Local Development Quick Start
@@ -54,7 +54,7 @@ Available `mise` tasks defined in `mise.toml`: `install`, `dev`, `lint`, `typech
 
 ## 3. Docker Compose Quick Start
 
-For always-on self-hosting, run `ghorbit` as a hardened container bound to `127.0.0.1:3000`:
+For always-on self-hosting, run ghOrbit as a hardened container bound to `127.0.0.1:3000`:
 
 ```bash
 # 1. Configure environment secrets
@@ -74,7 +74,7 @@ The Compose file pins container-internal paths (`GHORBIT_DATA_DIR=/data`, `WORKS
 
 ## 4. Verify Health & Trigger Initial Sync
 
-Verify the server is running and inspect whether GitHub and Orbit are configured:
+Verify the server is running and inspect whether GitHub and [Orbit](https://johnan.github.io/orbit/) are configured:
 
 ```bash
 # Health check (exempt from bearer auth even when GHORBIT_AUTH_TOKEN is set)
@@ -109,16 +109,16 @@ Trigger your first full GitHub sync (include `-H "Authorization: Bearer $GHORBIT
 curl -fsS -X POST http://127.0.0.1:3000/api/sync
 ```
 
-If `GH_TOKEN` is left unset, `ghorbit` boots in degraded mode and displays a banner explaining that `GH_TOKEN` must be configured before syncing.
+If `GH_TOKEN` is left unset, ghOrbit boots in degraded mode and displays a banner explaining that `GH_TOKEN` must be configured before syncing.
 
 ## 5. Install as a PWA over HTTPS
 
-`ghorbit` ships a Workbox service worker and web manifest (`/manifest.webmanifest`) configured for `display: "standalone"` with auto-update registration and `NetworkOnly` handling for `/api/*`.
+ghOrbit ships a Workbox service worker and web manifest (`/manifest.webmanifest`) configured for `display: "standalone"` with auto-update registration and `NetworkOnly` handling for `/api/*`.
 
-Browsers require a **valid HTTPS origin** for service worker registration and home-screen installation on desktop and mobile. Place `ghorbit` behind Caddy using Tailscale MagicDNS TLS or DNS-01 ACME—see **[Deploying Alongside Orbit](/SETUP_WITH_ORBIT)** for copy-ready Caddyfile templates and Docker networking instructions.
+Browsers require a **valid HTTPS origin** for service worker registration and home-screen installation on desktop and mobile. Place ghOrbit behind Caddy using Tailscale MagicDNS TLS or DNS-01 ACME—see **[Deploying Alongside Orbit](/SETUP_WITH_ORBIT)** for copy-ready Caddyfile templates and Docker networking instructions.
 
 ## Next Steps
 
-- Learn every workflow in **[Using ghorbit](/guide/using-ghorbit)**.
+- Learn every workflow in **[Using ghOrbit](/guide/using-ghorbit)**.
 - Connect persistent AI agent workspaces in **[Orbit Integration](/guide/orbit-integration)**.
 - Review all `.env` variables and REST endpoints in **[Configuration & API](/reference/configuration)**.

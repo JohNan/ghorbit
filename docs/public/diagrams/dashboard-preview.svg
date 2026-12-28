@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 560" width="100%" role="img" aria-labelledby="dp-title dp-desc" fill="none">
-  <title id="dp-title">ghorbit Dashboard UI Preview</title>
-  <desc id="dp-desc">Stylized UI showcase of the ghorbit dashboard showing the sticky header with live sync pill, segmented navigation, filter bar, Ready to Merge pull request card, Dependabot bulk squash bar, Ready to Release card, and Open Issues card.</desc>
+  <title id="dp-title">ghOrbit Dashboard UI Preview</title>
+  <desc id="dp-desc">Stylized UI showcase of the ghOrbit dashboard showing the sticky header with live sync pill, segmented navigation, filter bar, Ready to Merge pull request card, Dependabot bulk squash bar, Ready to Release card, and Open Issues card.</desc>
   <defs>
     <radialGradient id="dp-glow-a" cx="18%" cy="14%" r="55%">
       <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.10"/>
@@ -47,7 +47,7 @@
   <rect x="25" y="49" width="910" height="51" fill="#0f172a"/>
   <line x1="24" y1="100" x2="936" y2="100" stroke="#1e293b" stroke-width="1.2"/>
 
-  <!-- Embedded Miniature ghorbit Logo -->
+  <!-- Embedded Miniature ghOrbit Logo -->
   <g transform="translate(38 56) scale(0.18)">
     <path d="M 30 100 C 30 65, 170 65, 170 100" stroke="url(#dp-logo-ring-grad)" stroke-width="6" stroke-linecap="round" stroke-dasharray="1 10" opacity="0.65"/>
     <circle cx="100" cy="100" r="48" fill="#0F172A" stroke="url(#dp-logo-planet-grad)" stroke-width="6"/>
@@ -60,7 +60,7 @@
     <circle cx="86" cy="121" r="7" fill="#38BDF8" stroke="#0F172A" stroke-width="2"/>
     <circle cx="116" cy="86" r="7.5" fill="#EC4899" stroke="#0F172A" stroke-width="2"/>
   </g>
-  <text x="80" y="79" class="sans" fill="#f1f5f9" font-size="16" font-weight="700">ghorbit</text>
+  <text x="80" y="79" class="sans" fill="#f1f5f9" font-size="16" font-weight="700">ghOrbit</text>
 
   <!-- Live Status Pill -->
   <rect x="148" y="61" width="296" height="26" rx="13" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
