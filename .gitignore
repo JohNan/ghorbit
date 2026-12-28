@@ -12,3 +12,6 @@ coverage/
 *.log
 *.tsbuildinfo
 .DS_Store
+docs/.vitepress/dist/
+docs/.vitepress/cache/
+docs/node_modules/
