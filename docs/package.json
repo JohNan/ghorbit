@@ -1,0 +1,16 @@
+{
+  "name": "ghorbit-docs",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Documentation and showcase website for ghorbit — Self-Hosted GitHub Operations Command Center",
+  "type": "module",
+  "packageManager": "pnpm@10.30.3",
+  "scripts": {
+    "dev": "vitepress dev",
+    "build": "vitepress build",
+    "preview": "vitepress preview"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.3"
+  }
+}
