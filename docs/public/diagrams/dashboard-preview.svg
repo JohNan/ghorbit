@@ -23,6 +23,25 @@
     <style>
       .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
       .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      @media (prefers-reduced-motion: no-preference) {
+        .dp-pulse {
+          animation: dp-pulse 3s ease-in-out infinite;
+        }
+        .dp-pulse-d1 { animation-delay: 0.6s; }
+        .dp-pulse-d2 { animation-delay: 1.2s; }
+        .dp-pulse-d3 { animation-delay: 1.8s; }
+        .dp-ring {
+          animation: dp-ring 3s ease-in-out infinite;
+        }
+      }
+      @keyframes dp-pulse {
+        0%, 100% { opacity: 0.45; }
+        50% { opacity: 1; }
+      }
+      @keyframes dp-ring {
+        0%, 100% { opacity: 0; }
+        50% { opacity: 0.45; }
+      }
     </style>
   </defs>
 
@@ -64,7 +83,8 @@
 
   <!-- Live Status Pill -->
   <rect x="148" y="61" width="296" height="26" rx="13" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
-  <circle cx="162" cy="74" r="3.5" fill="#10b981"/>
+  <circle cx="162" cy="74" r="6.5" fill="#10b981" class="dp-ring" opacity="0" pointer-events="none"/>
+  <circle cx="162" cy="74" r="3.5" fill="#10b981" class="dp-pulse"/>
   <text x="172" y="78" class="mono" fill="#cbd5e1" font-size="9.5">Synced 1m ago | RL 4,912 | Orbit Connected</text>
 
   <!-- Segmented Nav -->
@@ -113,7 +133,7 @@
   <text x="879" y="134" class="sans" fill="#cbd5e1" font-size="11" font-weight="500">Infra</text>
 
   <!-- Section 1: Ready to Merge -->
-  <circle cx="48" cy="172" r="4" fill="#10b981"/>
+  <circle cx="48" cy="172" r="4" fill="#10b981" class="dp-pulse"/>
   <text x="60" y="176" class="sans" fill="#f1f5f9" font-size="13" font-weight="700">Ready to Merge</text>
   <rect x="166" y="162" width="26" height="20" rx="10" fill="#064e3b" stroke="#10b981" stroke-opacity="0.45" stroke-width="1"/>
   <text x="179" y="175.5" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="700">2</text>
@@ -150,7 +170,7 @@
   <text x="872" y="266" text-anchor="middle" class="sans" fill="#e0e7ff" font-size="11.5" font-weight="700">Orbit</text>
 
   <!-- Section 2: Dependabot PRs -->
-  <circle cx="48" cy="316" r="4" fill="#38bdf8"/>
+  <circle cx="48" cy="316" r="4" fill="#38bdf8" class="dp-pulse dp-pulse-d1"/>
   <text x="60" y="320" class="sans" fill="#f1f5f9" font-size="13" font-weight="700">Dependabot PRs</text>
   <rect x="172" y="306" width="62" height="20" rx="10" fill="#064e3b" stroke="#10b981" stroke-opacity="0.45" stroke-width="1"/>
   <text x="203" y="319.5" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="700">4 green</text>
@@ -179,7 +199,7 @@
   <!-- Lower Two-Column Split -->
   <!-- Left Card: Ready to Release -->
   <rect x="40" y="406" width="432" height="118" rx="10" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.45" stroke-width="1.2"/>
-  <circle cx="58" cy="426" r="4" fill="#a5b4fc"/>
+  <circle cx="58" cy="426" r="4" fill="#a5b4fc" class="dp-pulse dp-pulse-d2"/>
   <text x="70" y="430" class="sans" fill="#f1f5f9" font-size="12.5" font-weight="700">Ready to Release</text>
   <rect x="184" y="416" width="54" height="20" rx="10" fill="#312e81" stroke="#818cf8" stroke-opacity="0.5" stroke-width="1"/>
   <text x="211" y="429.5" text-anchor="middle" class="mono" fill="#c7d2fe" font-size="10" font-weight="700">Draft</text>
@@ -196,7 +216,7 @@
 
   <!-- Right Card: Open Issues -->
   <rect x="488" y="406" width="432" height="118" rx="10" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.4" stroke-width="1.2"/>
-  <circle cx="506" cy="426" r="4" fill="#fbbf24"/>
+  <circle cx="506" cy="426" r="4" fill="#fbbf24" class="dp-pulse dp-pulse-d3"/>
   <text x="518" y="430" class="sans" fill="#f1f5f9" font-size="12.5" font-weight="700">Open Issues</text>
   <rect x="602" y="416" width="90" height="20" rx="10" fill="#451a03" stroke="#f59e0b" stroke-opacity="0.5" stroke-width="1"/>
   <text x="647" y="429.5" text-anchor="middle" class="mono" fill="#fbbf24" font-size="10" font-weight="700">enhancement</text>

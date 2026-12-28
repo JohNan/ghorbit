@@ -44,18 +44,9 @@ GitHub's web UI is great right up until you maintain 15+ repositories and Sunday
 
 ![ghOrbit system architecture](docs/public/diagrams/system-architecture.svg)
 
-```text
-ghorbit/
-├── packages/
-│   └── shared/          # Zod schemas, domain types, and shared contracts (@ghorbit/shared)
-├── apps/
-│   ├── server/          # Hono API, GitHub REST/GraphQL sync, node:sqlite store, WebSocket updates, static SPA serving
-│   └── web/             # React 19 + Vite + Tailwind v4 PWA with Workbox service worker
-├── docs/                # VitePress documentation site (GitHub Pages) + diagrams
-│   └── SETUP_WITH_ORBIT.md
-├── Dockerfile
-└── docker-compose.yml
-```
+### Monorepo Layout
+
+![ghOrbit monorepo architecture](docs/public/diagrams/monorepo-layout.svg)
 
 ## Security Design
 
