@@ -379,6 +379,8 @@ export function ActionQueueView({
                         targetNumber: pr.number,
                         targetTitle: pr.title,
                         targetUrl: pr.url,
+                        headRefName: pr.headRefName,
+                        baseRefName: pr.baseRefName,
                         localWorkspaceExists: pr.localWorkspaceExists,
                       })
                     }
@@ -474,6 +476,26 @@ export function ActionQueueView({
                     onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
                   />
                 )}
+                {orbitEnabled && pr.mergeable === "CONFLICTING" && (
+                  <ActionButton
+                    tone="amber"
+                    icon={<Orbit className="h-3.5 w-3.5" />}
+                    label="Resolve Conflicts"
+                    onClick={() =>
+                      onOpenOrbitModal({
+                        repoName: pr.repoName,
+                        action: "resolve_conflicts",
+                        targetType: "pr",
+                        targetNumber: pr.number,
+                        targetTitle: pr.title,
+                        targetUrl: pr.url,
+                        headRefName: pr.headRefName,
+                        baseRefName: pr.baseRefName,
+                        localWorkspaceExists: pr.localWorkspaceExists,
+                      })
+                    }
+                  />
+                )}
                 <ActionButton
                   disabled={isBusy}
                   icon={<GitBranch className="h-3.5 w-3.5" />}
@@ -523,6 +545,8 @@ export function ActionQueueView({
                         targetNumber: pr.number,
                         targetTitle: pr.title,
                         targetUrl: pr.url,
+                        headRefName: pr.headRefName,
+                        baseRefName: pr.baseRefName,
                         localWorkspaceExists: pr.localWorkspaceExists,
                       })
                     }
@@ -1174,6 +1198,26 @@ function DependabotRepoGroupRow({
                     onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
                   />
                 )}
+                {orbitEnabled && pr.mergeable === "CONFLICTING" && (
+                  <ActionButton
+                    tone="amber"
+                    icon={<Orbit className="h-3.5 w-3.5" />}
+                    label="Resolve Conflicts"
+                    onClick={() =>
+                      onOpenOrbitModal({
+                        repoName: pr.repoName,
+                        action: "resolve_conflicts",
+                        targetType: "pr",
+                        targetNumber: pr.number,
+                        targetTitle: pr.title,
+                        targetUrl: pr.url,
+                        headRefName: pr.headRefName,
+                        baseRefName: pr.baseRefName,
+                        localWorkspaceExists: pr.localWorkspaceExists,
+                      })
+                    }
+                  />
+                )}
                 {orbitEnabled && (
                   <ActionButton
                     tone="emerald"
@@ -1187,6 +1231,8 @@ function DependabotRepoGroupRow({
                         targetNumber: pr.number,
                         targetTitle: pr.title,
                         targetUrl: pr.url,
+                        headRefName: pr.headRefName,
+                        baseRefName: pr.baseRefName,
                         localWorkspaceExists: pr.localWorkspaceExists,
                       })
                     }

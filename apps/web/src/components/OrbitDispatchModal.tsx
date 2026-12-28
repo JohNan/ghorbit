@@ -11,6 +11,8 @@ export interface OrbitDispatchTarget {
   targetNumber?: number;
   targetTitle?: string;
   targetUrl?: string;
+  headRefName?: string;
+  baseRefName?: string;
   localWorkspaceExists: boolean;
 }
 
@@ -23,6 +25,7 @@ interface OrbitDispatchModalProps {
 
 const ACTION_LABELS: Record<OrbitDispatchAction, string> = {
   review_pr: "Review PR (/review)",
+  resolve_conflicts: "Resolve Conflicts",
   dependabot_pr: "Dependabot (/dependabot)",
   fix_issue: "Fix Issue",
   custom: "Custom Prompt",
@@ -49,6 +52,9 @@ export function OrbitDispatchModal({
         repoName: target.repoName,
         targetNumber: target.targetNumber,
         targetTitle: target.targetTitle,
+        targetUrl: target.targetUrl,
+        headRefName: target.headRefName?.trim() || undefined,
+        baseRefName: target.baseRefName?.trim() || undefined,
       }),
     );
     setError(null);
@@ -75,6 +81,9 @@ export function OrbitDispatchModal({
         repoName: target.repoName,
         targetNumber: target.targetNumber,
         targetTitle: target.targetTitle,
+        targetUrl: target.targetUrl,
+        headRefName: target.headRefName?.trim() || undefined,
+        baseRefName: target.baseRefName?.trim() || undefined,
       }),
     );
   };
@@ -96,6 +105,8 @@ export function OrbitDispatchModal({
         targetNumber: target.targetNumber,
         targetTitle: target.targetTitle,
         targetUrl: target.targetUrl,
+        headRefName: target.headRefName?.trim() || undefined,
+        baseRefName: target.baseRefName?.trim() || undefined,
         prompt: trimmed,
       });
       setResult(response);
@@ -208,23 +219,29 @@ export function OrbitDispatchModal({
                 <label className="mb-1.5 block text-xs font-medium text-slate-300">
                   Preset Action
                 </label>
-                <div className="grid grid-cols-2 gap-1.5 sm:grid-cols-4">
-                  {(["review_pr", "dependabot_pr", "fix_issue", "custom"] as const).map(
-                    (preset) => (
-                      <button
-                        key={preset}
-                        type="button"
-                        onClick={() => handleActionChange(preset)}
-                        className={`rounded-md border px-2 py-1.5 text-[11px] font-medium transition ${
-                          action === preset
-                            ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
-                            : "border-slate-700 bg-slate-800/60 text-slate-400 hover:text-slate-200"
-                        }`}
-                      >
-                        {ACTION_LABELS[preset]}
-                      </button>
-                    ),
-                  )}
+                <div className="flex flex-wrap gap-1.5">
+                  {(
+                    [
+                      "review_pr",
+                      "resolve_conflicts",
+                      "dependabot_pr",
+                      "fix_issue",
+                      "custom",
+                    ] as const
+                  ).map((preset) => (
+                    <button
+                      key={preset}
+                      type="button"
+                      onClick={() => handleActionChange(preset)}
+                      className={`rounded-md border px-2.5 py-1.5 text-[11px] font-medium transition ${
+                        action === preset
+                          ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
+                          : "border-slate-700 bg-slate-800/60 text-slate-400 hover:text-slate-200"
+                      }`}
+                    >
+                      {ACTION_LABELS[preset]}
+                    </button>
+                  ))}
                 </div>
               </div>
 
