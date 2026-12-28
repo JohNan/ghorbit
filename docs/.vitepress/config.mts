@@ -3,7 +3,7 @@ import { defineConfig } from 'vitepress';
 const base = process.env.BASE_PATH || '/ghorbit/';
 
 export default defineConfig({
-  title: 'ghorbit',
+  title: 'ghOrbit',
   description: 'Self-hosted GitHub operations command center & PWA — standalone or paired with Orbit.',
   base,
   cleanUrls: true,
@@ -13,12 +13,12 @@ export default defineConfig({
     ['link', { rel: 'icon', type: 'image/svg+xml', href: `${base}logo.svg` }],
     ['meta', { name: 'theme-color', content: '#0b0f17' }],
     ['meta', { property: 'og:type', content: 'website' }],
-    ['meta', { property: 'og:title', content: 'ghorbit — Self-Hosted GitHub Operations Command Center' }],
+    ['meta', { property: 'og:title', content: 'ghOrbit — Self-Hosted GitHub Operations Command Center' }],
     ['meta', { property: 'og:description', content: 'Self-hosted GitHub operations command center & PWA — standalone or paired with Orbit.' }]
   ],
   themeConfig: {
     logo: '/logo.svg',
-    siteTitle: 'ghorbit',
+    siteTitle: 'ghOrbit',
     nav: [
       { text: 'Guide', link: '/guide/what-is-ghorbit', activeMatch: '/guide/' },
       { text: 'Architecture', link: '/architecture/overview', activeMatch: '/architecture/' },
@@ -30,9 +30,9 @@ export default defineConfig({
       {
         text: 'Guide',
         items: [
-          { text: 'What is ghorbit?', link: '/guide/what-is-ghorbit' },
+          { text: 'What is ghOrbit?', link: '/guide/what-is-ghorbit' },
           { text: 'Getting Started', link: '/guide/getting-started' },
-          { text: 'Using ghorbit', link: '/guide/using-ghorbit' },
+          { text: 'Using ghOrbit', link: '/guide/using-ghorbit' },
           { text: 'Orbit Integration', link: '/guide/orbit-integration' }
         ]
       },
@@ -59,8 +59,8 @@ export default defineConfig({
       { icon: 'github', link: 'https://github.com/JohNan/ghorbit' }
     ],
     footer: {
-      message: 'Self-hosted GitHub operations command center · License pending selection prior to public release.',
-      copyright: 'Copyright © 2026 JohNan / ghorbit Contributors'
+      message: 'Released under the Apache-2.0 License.',
+      copyright: 'Copyright © 2026 JohNan / ghOrbit Contributors'
     },
     search: {
       provider: 'local'

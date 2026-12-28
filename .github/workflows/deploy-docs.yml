@@ -1,4 +1,4 @@
-name: Deploy ghorbit Documentation to GitHub Pages
+name: Deploy ghOrbit Documentation to GitHub Pages
 
 on:
   push:

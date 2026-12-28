@@ -1,6 +1,8 @@
 import {
   type FormEvent,
   type ReactNode,
+  Suspense,
+  lazy,
   useCallback,
   useEffect,
   useMemo,
@@ -21,12 +23,9 @@ import {
   X,
 } from "lucide-react";
 import { ActionQueueView } from "./components/ActionQueueView";
-import { CommentModal, type CommentModalTarget } from "./components/CommentModal";
-import { GroupManagerModal } from "./components/GroupManagerModal";
-import { OrbitDispatchModal, type OrbitDispatchTarget } from "./components/OrbitDispatchModal";
-import { PortfolioView } from "./components/PortfolioView";
-import { ReleaseDrawer, type ReleaseDrawerTab } from "./components/ReleaseDrawer";
-import { ReleasesView } from "./components/ReleasesView";
+import type { CommentModalTarget } from "./components/CommentModal";
+import type { OrbitDispatchTarget } from "./components/OrbitDispatchModal";
+import type { ReleaseDrawerTab } from "./components/ReleaseDrawer";
 import { useDashboard } from "./hooks/useDashboard";
 import {
   type VisibilityFilter,
@@ -34,9 +33,29 @@ import {
   filterPullRequests,
   filterRepos,
   formatRelativeTime,
+  getSafeLinkUrl,
   normalizeHexColor,
 } from "./utils/filters";
 import { type ActiveView, getPathForView, parseViewFromPathname } from "./utils/routing";
+
+const ReleasesView = lazy(() =>
+  import("./components/ReleasesView").then((m) => ({ default: m.ReleasesView })),
+);
+const PortfolioView = lazy(() =>
+  import("./components/PortfolioView").then((m) => ({ default: m.PortfolioView })),
+);
+const GroupManagerModal = lazy(() =>
+  import("./components/GroupManagerModal").then((m) => ({ default: m.GroupManagerModal })),
+);
+const CommentModal = lazy(() =>
+  import("./components/CommentModal").then((m) => ({ default: m.CommentModal })),
+);
+const OrbitDispatchModal = lazy(() =>
+  import("./components/OrbitDispatchModal").then((m) => ({ default: m.OrbitDispatchModal })),
+);
+const ReleaseDrawer = lazy(() =>
+  import("./components/ReleaseDrawer").then((m) => ({ default: m.ReleaseDrawer })),
+);
 
 export function App() {
   const {
@@ -150,6 +169,7 @@ export function App() {
   const orbitEnabled = queue?.orbitEnabled ?? false;
   const orbitConnected = queue?.orbitConnected ?? false;
   const orbitPublicUrl = queue?.orbitPublicUrl ?? null;
+  const safeOrbitPublicUrl = getSafeLinkUrl(orbitPublicUrl);
   const syncStatus = queue?.syncStatus ?? null;
   const unreadTotal = queue?.counts.unreadTotal ?? 0;
 
@@ -168,7 +188,7 @@ export function App() {
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex items-center gap-2">
               <img src="/icon.svg" alt="" className="h-7 w-7 shrink-0 rounded-md" />
-              <span className="text-base font-bold tracking-tight text-slate-100">ghorbit</span>
+              <span className="text-base font-bold tracking-tight text-slate-100">ghOrbit</span>
             </div>
 
             {syncStatus && (
@@ -200,14 +220,31 @@ export function App() {
                 {orbitEnabled && (
                   <>
                     <span className="text-slate-700">|</span>
-                    <span className="inline-flex items-center gap-1">
-                      <span
-                        className={`h-1.5 w-1.5 rounded-full ${
-                          orbitConnected ? "bg-emerald-400" : "bg-rose-400"
-                        }`}
-                      />
-                      <span>Orbit</span>
-                    </span>
+                    {safeOrbitPublicUrl ? (
+                      <a
+                        href={safeOrbitPublicUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title="Open Orbit"
+                        className="inline-flex items-center gap-1 transition hover:text-slate-200"
+                      >
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            orbitConnected ? "bg-emerald-400" : "bg-rose-400"
+                          }`}
+                        />
+                        <span>Orbit</span>
+                      </a>
+                    ) : (
+                      <span className="inline-flex items-center gap-1">
+                        <span
+                          className={`h-1.5 w-1.5 rounded-full ${
+                            orbitConnected ? "bg-emerald-400" : "bg-rose-400"
+                          }`}
+                        />
+                        <span>Orbit</span>
+                      </span>
+                    )}
                   </>
                 )}
               </div>
@@ -439,6 +476,7 @@ export function App() {
             dependabotPrs={filteredDependabot}
             groups={groups}
             orbitEnabled={orbitEnabled}
+            orbitPublicUrl={orbitPublicUrl}
             searchQuery={filters.search}
             onMergePr={actions.mergePr}
             onBulkMergeDependabot={(items) => actions.bulkMergeDependabot({ items })}
@@ -453,34 +491,45 @@ export function App() {
             onOpenOrbitModal={setOrbitTarget}
             onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
           />
-        ) : view === "releases" ? (
-          <ReleasesView
-            repos={filteredPortfolio}
-            groups={groups}
-            showMuted={showMuted}
-            onToggleShowMuted={() => setShowMuted((prev) => !prev)}
-            onSyncRepo={actions.syncRepo}
-            onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
-          />
-        ) : view === "portfolio" ? (
-          <PortfolioView
-            repos={filteredPortfolio}
-            groups={groups}
-            showMuted={showMuted}
-            onToggleShowMuted={() => setShowMuted((prev) => !prev)}
-            orbitEnabled={orbitEnabled}
-            onUpdateSettings={actions.updateRepoSettings}
-            onSyncRepo={actions.syncRepo}
-            onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
-            onOpenOrbitModal={setOrbitTarget}
-          />
         ) : (
-          <GroupManagerModal
-            groups={groups}
-            onCreate={actions.createGroup}
-            onUpdate={actions.updateGroup}
-            onDelete={actions.deleteGroup}
-          />
+          <Suspense
+            fallback={
+              <div className="gho-surface rounded-xl p-12 text-center text-sm text-slate-400">
+                Loading view...
+              </div>
+            }
+          >
+            {view === "releases" ? (
+              <ReleasesView
+                repos={filteredPortfolio}
+                groups={groups}
+                showMuted={showMuted}
+                onToggleShowMuted={() => setShowMuted((prev) => !prev)}
+                onSyncRepo={actions.syncRepo}
+                onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
+              />
+            ) : view === "portfolio" ? (
+              <PortfolioView
+                repos={filteredPortfolio}
+                groups={groups}
+                showMuted={showMuted}
+                onToggleShowMuted={() => setShowMuted((prev) => !prev)}
+                orbitEnabled={orbitEnabled}
+                orbitPublicUrl={orbitPublicUrl}
+                onUpdateSettings={actions.updateRepoSettings}
+                onSyncRepo={actions.syncRepo}
+                onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
+                onOpenOrbitModal={setOrbitTarget}
+              />
+            ) : (
+              <GroupManagerModal
+                groups={groups}
+                onCreate={actions.createGroup}
+                onUpdate={actions.updateGroup}
+                onDelete={actions.deleteGroup}
+              />
+            )}
+          </Suspense>
         )}
       </main>
 
@@ -517,32 +566,44 @@ export function App() {
       </nav>
 
       {/* Modals & Drawers */}
-      <CommentModal
-        target={commentTarget}
-        onClose={() => setCommentTarget(null)}
-        onSubmitComment={(kind, repo, number, body) =>
-          kind === "pr"
-            ? actions.commentPr(repo, number, body)
-            : actions.commentIssue(repo, number, body)
-        }
-        onSubmitLabels={actions.setIssueLabels}
-      />
+      {commentTarget && (
+        <Suspense fallback={null}>
+          <CommentModal
+            target={commentTarget}
+            onClose={() => setCommentTarget(null)}
+            onSubmitComment={(kind, repo, number, body) =>
+              kind === "pr"
+                ? actions.commentPr(repo, number, body)
+                : actions.commentIssue(repo, number, body)
+            }
+            onSubmitLabels={actions.setIssueLabels}
+          />
+        </Suspense>
+      )}
 
-      <OrbitDispatchModal
-        target={orbitTarget}
-        orbitPublicUrl={orbitPublicUrl}
-        onClose={() => setOrbitTarget(null)}
-        onDispatch={actions.dispatchOrbit}
-      />
+      {orbitTarget && (
+        <Suspense fallback={null}>
+          <OrbitDispatchModal
+            target={orbitTarget}
+            orbitPublicUrl={orbitPublicUrl}
+            onClose={() => setOrbitTarget(null)}
+            onDispatch={actions.dispatchOrbit}
+          />
+        </Suspense>
+      )}
 
-      <ReleaseDrawer
-        repo={activeReleaseRepo}
-        initialTab={releaseTarget?.tab ?? "editor"}
-        onClose={() => setReleaseTarget(null)}
-        onUpdateRelease={actions.updateRelease}
-        onCreateRelease={actions.createRelease}
-        onDispatchWorkflow={actions.dispatchWorkflow}
-      />
+      {activeReleaseRepo && (
+        <Suspense fallback={null}>
+          <ReleaseDrawer
+            repo={activeReleaseRepo}
+            initialTab={releaseTarget?.tab ?? "editor"}
+            onClose={() => setReleaseTarget(null)}
+            onUpdateRelease={actions.updateRelease}
+            onCreateRelease={actions.createRelease}
+            onDispatchWorkflow={actions.dispatchWorkflow}
+          />
+        </Suspense>
+      )}
 
       {/* Auth Gate Modal */}
       {authRequired && (
@@ -560,7 +621,7 @@ export function App() {
               <span>Authentication Required</span>
             </div>
             <p className="text-xs text-slate-400">
-              This ghorbit instance requires a Bearer token (<span className="gho-mono">GHORBIT_AUTH_TOKEN</span>).
+              This ghOrbit instance requires a Bearer token (<span className="gho-mono">GHORBIT_AUTH_TOKEN</span>).
               The token is stored in <span className="gho-mono">sessionStorage</span> for this tab only.
             </p>
             <input

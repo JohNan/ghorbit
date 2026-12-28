@@ -1,6 +1,6 @@
-# Using ghorbit
+# Using ghOrbit
 
-`ghorbit` organizes your GitHub portfolio into four views accessible from the desktop header or mobile bottom navigation bar: **Action Queue (`/`)**, **Releases (`/releases`)**, **Repo Portfolio (`/portfolio`)**, and **Groups (`/groups`)**.
+ghOrbit organizes your GitHub portfolio into four views accessible from the desktop header or mobile bottom navigation bar: **Action Queue (`/`)**, **Releases (`/releases`)**, **Repo Portfolio (`/portfolio`)**, and **Groups (`/groups`)**.
 
 ## Global Controls & Filtering
 
@@ -9,7 +9,7 @@
 - **Group Chips**: Filter by any custom group, **All groups**, or **Ungrouped**.
 - **Show Snoozed**: Available on the Action Queue view to temporarily reveal snoozed items (rendered at reduced opacity with an **Unsnooze** option).
 - **Unread Tracking & Mark Seen**: Items updated remotely since your last mark-seen timestamp display an indigo dot. When unread items exist, the header displays the unread count and a **Mark seen** button (`POST /api/triage/mark-seen`).
-- **Sync Status Pill**: Shows live sync state (`Syncing...`, last relative sync time, remaining GitHub API rate limit `RL <count>`), and a green/red **Orbit** connectivity dot when `ORBIT_API_URL` is configured.
+- **Sync Status Pill**: Shows live sync state (`Syncing...`, last relative sync time, remaining GitHub API rate limit `RL <count>`), and a green/red **[Orbit](https://johnan.github.io/orbit/)** connectivity dot when `ORBIT_API_URL` is configured.
 - **Sync Now**: Forces an immediate background refresh (`POST /api/sync`).
 
 ## Action Queue (`/`)
@@ -18,11 +18,11 @@ The Action Queue opens with a 6-card KPI strip (`Ready to Merge`, `Needs Attenti
 
 ### 1. Ready to Merge (Human PRs)
 
-Non-bot pull requests that are ready to merge. Each row displays visibility, CI rollup badge, review decision badge, Orbit session indicator (if enabled), group chips, branch direction, diff stats (`+additions -deletions (Nf)`), and relative update time.
+Non-bot pull requests that are ready to merge. Each row displays visibility, CI rollup badge, review decision badge, [Orbit](https://johnan.github.io/orbit/) session indicator (if enabled), group chips, branch direction, diff stats (`+additions -deletions (Nf)`), and relative update time.
 
 Actions:
 - **Merge** — Choose `Squash`, `Merge`, or `Rebase` (restricted to the repository's allowed merge methods from GitHub).
-- **`/review`** — Visible when Orbit is enabled; opens the Orbit dispatch modal prefilled for `review_pr`.
+- **`/review`** — Visible when [Orbit](https://johnan.github.io/orbit/) is enabled; opens the [Orbit](https://johnan.github.io/orbit/) dispatch modal prefilled for `review_pr`.
 - **Snooze** — Open the snooze popover (`1 day`, `3 days`, `1 week`, or `Until next remote update`).
 
 ### 2. PRs Needing Attention
@@ -31,12 +31,12 @@ Human pull requests that are drafts, failing CI, conflicting, or otherwise not y
 
 Actions:
 - **Rerun Failed CI** — Shown when CI state is `FAILURE` or `ERROR`; triggers failed workflow runs to rerun.
-- **Resolve Conflicts** — Shown when Orbit is enabled and `mergeable === "CONFLICTING"`; dispatches `resolve_conflicts` to Orbit with branch names (`headRefName` → `baseRefName`).
+- **Resolve Conflicts** — Shown when [Orbit](https://johnan.github.io/orbit/) is enabled and `mergeable === "CONFLICTING"`; dispatches `resolve_conflicts` to [Orbit](https://johnan.github.io/orbit/) with branch names (`headRefName` → `baseRefName`).
 - **Update Branch** — Updates the PR branch from its base branch.
 - **Approve** — Shown on non-draft PRs that are not yet `APPROVED`.
 - **Comment** — Opens the comment modal (`POST /api/repos/:repo/prs/:number/comment`).
 - **Close** — Closes the PR without merging.
-- **`/review`** — Dispatches a code review prompt to Orbit (when enabled).
+- **`/review`** — Dispatches a code review prompt to [Orbit](https://johnan.github.io/orbit/) (when enabled).
 - **Snooze / Unsnooze** — Hides the PR for a fixed window or until remote activity.
 
 ### 3. Ready to Release
@@ -57,7 +57,7 @@ Actions per issue:
 - **Comment** — Opens the comment modal for the issue.
 - **Labels** — Opens the label editor modal (`PUT /api/repos/:repo/issues/:number/labels`).
 - **Close** — Closes the issue on GitHub.
-- **Orbit dispatch** — Sends a `fix_issue` prompt when Orbit is enabled.
+- **Orbit dispatch** — Sends a `fix_issue` prompt when [Orbit](https://johnan.github.io/orbit/) is enabled.
 - **Snooze / Unsnooze** — Hides the issue until a timestamp or next remote update.
 
 ### 5. Dependabot / Bot PRs & Bulk Merge
@@ -89,7 +89,7 @@ When an item is already snoozed, the popover turns amber and adds an **Unsnooze*
 
 ## Releases (`/releases`) & Release Drawer
 
-![ghorbit release lifecycle states](/diagrams/release-lifecycle.svg)
+![ghOrbit release lifecycle states](/diagrams/release-lifecycle.svg)
 
 The `/releases` view gives a sortable, filterable table (and mobile card list) across your entire portfolio, with status filter pills (`All`, `Released`, `Needs Release`, `No Releases`), sort modes (`Latest release date`, `Repository name`, `Release status`, `Unreleased commits`), a **Show muted repos** toggle, expandable **Notes** (`SafeMarkdown`), and expandable unreleased **commits**.
 
@@ -114,7 +114,7 @@ The Release Drawer lets you switch between existing drafts, a pre-release awaiti
 
 ### Release Drawer: Workflow Dispatch Tab
 
-`ghorbit` automatically inspects candidate release workflows under `.github/workflows/*.yml` / `*.yaml` during sync and builds a typed form for every `workflow_dispatch` input:
+ghOrbit automatically inspects candidate release workflows under `.github/workflows/*.yml` / `*.yaml` during sync and builds a typed form for every `workflow_dispatch` input:
 
 | Input Type | Control Rendered |
 | ---------- | ---------------- |
@@ -134,6 +134,6 @@ The **Repo Portfolio** displays every synced repository (sorted pinned-first, mu
 - **Visibility badges** (`Public` / `Private`) and default-branch CI dot.
 - **PRs (H/B)** counter showing human vs. bot PR counts alongside open issue counts.
 - **Inline Group Editor popover** to assign or unassign multiple groups directly from the table row.
-- **Per-repo actions**: Sync single repo, open Release Drawer, or open Orbit dispatch modal (`custom` prompt).
+- **Per-repo actions**: Sync single repo, open Release Drawer, or open [Orbit](https://johnan.github.io/orbit/) dispatch modal (`custom` prompt).
 
 In **Groups (`/groups`)**, create, edit, reorder (`sortOrder`), pick hex colors, or delete custom groups. On first run, SQLite seeds five default groups: `home-assistant`, `mobile`, `web`, `infra-tools`, and `other`. Deleting or modifying groups persists immediately in SQLite without touching GitHub.

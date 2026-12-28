@@ -22,6 +22,7 @@ import {
   getCiStatusMeta,
   getReleaseStatusMeta,
   getReviewDecisionMeta,
+  getSafeLinkUrl,
   normalizeHexColor,
 } from "../utils/filters";
 
@@ -141,7 +142,13 @@ export function ReleaseStatusBadge({
   );
 }
 
-export function OrbitSessionBadge({ session }: { session: OrbitSession | null }) {
+export function OrbitSessionBadge({
+  session,
+  orbitPublicUrl,
+}: {
+  session: OrbitSession | null;
+  orbitPublicUrl?: string | null;
+}) {
   if (!session) return null;
   const isWaiting = session.waitingConfirmation;
   const isRunning = session.running;
@@ -157,11 +164,28 @@ export function OrbitSessionBadge({ session }: { session: OrbitSession | null })
       ? session.agentState || "Orbit live"
       : "Orbit idle";
 
+  const safeHref = getSafeLinkUrl(orbitPublicUrl);
+  const title = `Session ${session.id}${session.title ? ` — ${session.title}` : ""}`;
+  const className = `inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${toneClass}`;
+
+  if (safeHref) {
+    return (
+      <a
+        href={safeHref}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={(e) => e.stopPropagation()}
+        className={`${className} transition hover:brightness-110`}
+        title={title}
+      >
+        <Radio className={`h-3 w-3 ${isRunning ? "animate-pulse" : ""}`} />
+        <span className="truncate max-w-[120px]">{label}</span>
+      </a>
+    );
+  }
+
   return (
-    <span
-      className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${toneClass}`}
-      title={`Session ${session.id}${session.title ? ` — ${session.title}` : ""}`}
-    >
+    <span className={className} title={title}>
       <Radio className={`h-3 w-3 ${isRunning ? "animate-pulse" : ""}`} />
       <span className="truncate max-w-[120px]">{label}</span>
     </span>

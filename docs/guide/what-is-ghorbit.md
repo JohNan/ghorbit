@@ -1,10 +1,10 @@
-# What is ghorbit?
+# What is ghOrbit?
 
-**ghorbit** is a self-hosted GitHub operations command center and Progressive Web App (PWA) designed for developers who maintain multiple repositories and want a single, fast surface for daily triage, bulk merges, release management, and workflow dispatch.
+**ghOrbit** is a self-hosted GitHub operations command center and Progressive Web App (PWA) designed for developers who maintain multiple repositories and want a single, fast surface for daily triage, bulk merges, release management, and workflow dispatch.
 
-It runs as a lightweight Node.js + SQLite container bound to localhost (or behind a private reverse proxy such as Caddy + Tailscale). You can run it **completely standalone**, or pair it with **[Orbit](https://johnan.github.io/orbit/)** (`agy-web-ui`) to dispatch coding tasks straight into persistent AI agent terminal sessions.
+It runs as a lightweight Node.js + SQLite container bound to localhost (or behind a private reverse proxy such as Caddy + Tailscale). You can run it **completely standalone**, or pair it with **[Orbit](https://johnan.github.io/orbit/)** ([`agy-web-ui`](https://github.com/JohNan/orbit)) to dispatch coding tasks straight into persistent AI agent terminal sessions.
 
-![Before and after using ghorbit](/diagrams/use-case-workflow.svg)
+![Before and after using ghOrbit](/diagrams/use-case-workflow.svg)
 
 ## The Multi-Repo Maintainer Problem
 
@@ -16,15 +16,15 @@ GitHub's native web interface is built around viewing one repository at a time. 
 - **Slow workflow dispatch**: Triggering a `workflow_dispatch` release pipeline requires navigating to *Actions → Workflow → Run workflow* inside each repo separately.
 - **No snooze or unread signal**: Leaving a PR open intentionally while waiting on an upstream fix keeps cluttering your inbox with no lightweight "hide until next remote update" control.
 
-## Who Is ghorbit For?
+## Who Is ghOrbit For?
 
 - **Solo & indie maintainers** managing a portfolio of open-source and private repositories (public/private visibility filtering is built in).
 - **Platform & tooling engineers** who need quick cross-repo release visibility and typed `workflow_dispatch` forms.
-- **Orbit operators** who want one-click handoffs from a failing PR, merge conflict, Dependabot update, or GitHub issue directly into a running or freshly cloned `agy` workspace.
+- **[Orbit](https://johnan.github.io/orbit/) operators** who want one-click handoffs from a failing PR, merge conflict, Dependabot update, or GitHub issue directly into a running or freshly cloned `agy` workspace.
 
 ## Standalone vs. Orbit-Paired Workflows
 
-| Capability | Standalone Mode | Paired with Orbit |
+| Capability | Standalone Mode | Paired with [Orbit](https://johnan.github.io/orbit/) |
 | ---------- | --------------- | ----------------- |
 | Prioritized Action Queue (PRs, issues, releases) | Full support | Full support |
 | Dependabot per-repo & global bulk squash-merge | Full support | Full support |
@@ -36,12 +36,12 @@ GitHub's native web interface is built around viewing one repository at a time. 
 | Automatic `git clone` of missing local workspaces | Not needed | Ephemeral `GH_TOKEN` clone into `WORKSPACE_DIR` |
 
 ::: tip Clean Decoupling
-Orbit integration is completely optional. Leave `ORBIT_API_URL` empty to run `ghorbit` standalone—it never attempts to connect to Orbit when disabled.
+[Orbit](https://johnan.github.io/orbit/) integration is completely optional. Leave `ORBIT_API_URL` empty to run ghOrbit standalone—it never attempts to connect to [Orbit](https://johnan.github.io/orbit/) when disabled.
 :::
 
-## GitHub Web UI vs. ghorbit
+## GitHub Web UI vs. ghOrbit
 
-| Workflow | GitHub Web UI | ghorbit |
+| Workflow | GitHub Web UI | ghOrbit |
 | -------- | ------------- | ------- |
 | Cross-repo PR triage | Flat `/pulls` list across all repos | Split into **Ready to Merge**, **PRs Needing Attention**, and **Dependabot / Bot PRs** |
 | Green Dependabot merges | Manual click per PR across tabs | Per-repo or global **Merge All Green** (up to 100 PRs) with per-PR outcome report |
