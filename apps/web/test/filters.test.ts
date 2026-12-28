@@ -2,7 +2,10 @@ import { describe, expect, it } from "vitest";
 import { type Issue, type PullRequest, type ReleaseRecord, type RepoSummary } from "@ghorbit/shared";
 import {
   buildDefaultOrbitPrompt,
+  buildOrbitAndroidAppUrl,
+  buildOrbitWorkspaceUrl,
   countGreenDependabot,
+  extractOrbitWorkspaceFromUrl,
   filterAndSortRepoReleases,
   filterIssues,
   filterPullRequests,
@@ -11,6 +14,7 @@ import {
   formatRelativeTime,
   getCiStatusMeta,
   getLatestPublishedRelease,
+  getOrbitLaunchTarget,
   getReleaseStatusMeta,
   groupDependabotByRepo,
   groupIssuesByRepo,
@@ -19,6 +23,7 @@ import {
   isDependabotGreen,
   normalizeHexColor,
   parseLabelInput,
+  sanitizeOrbitWorkspaceId,
 } from "../src/utils/filters";
 
 function makePr(overrides: Partial<PullRequest> = {}): PullRequest {
@@ -750,5 +755,111 @@ describe("filters & formatting utilities", () => {
     expect(filterRepos(repos, { ...baseOpts, search: "v2.5.0-draft" }).map((r) => r.name)).toEqual([
       "gamma-draft",
     ]);
+  });
+
+  it("sanitizes Orbit workspace IDs strictly", () => {
+    expect(sanitizeOrbitWorkspaceId("ha")).toBe("ha");
+    expect(sanitizeOrbitWorkspaceId("  sample-web-app  ")).toBe("sample-web-app");
+    expect(sanitizeOrbitWorkspaceId(null)).toBeNull();
+    expect(sanitizeOrbitWorkspaceId(undefined)).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("   ")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId(".")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("..")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("a/b")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("a\\b")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("bad\u0000id")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("bad\nid")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("bad\u007fid")).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("a".repeat(129))).toBeNull();
+    expect(sanitizeOrbitWorkspaceId("a".repeat(128))).toBe("a".repeat(128));
+  });
+
+  it("builds safe Orbit web URLs with optional workspace query parameter", () => {
+    expect(buildOrbitWorkspaceUrl(null, "ha")).toBeNull();
+    expect(buildOrbitWorkspaceUrl("javascript:alert(1)", "ha")).toBeNull();
+    expect(buildOrbitWorkspaceUrl("https://orbit.example.com", null)).toBe(
+      "https://orbit.example.com",
+    );
+    expect(buildOrbitWorkspaceUrl("https://orbit.example.com", "../escape")).toBe(
+      "https://orbit.example.com",
+    );
+    expect(buildOrbitWorkspaceUrl("https://orbit.example.com", "ha")).toBe(
+      "https://orbit.example.com/?workspace=ha",
+    );
+    expect(buildOrbitWorkspaceUrl("https://orbit.example.com/ui?theme=dark", "my repo")).toBe(
+      "https://orbit.example.com/ui?theme=dark&workspace=my+repo",
+    );
+  });
+
+  it("builds Orbit Android app deep links for Chromium, Firefox, missing, and invalid workspaces", () => {
+    const androidChrome =
+      "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    const androidFirefox =
+      "Mozilla/5.0 (Android 15; Mobile; rv:133.0) Gecko/133.0 Firefox/133.0";
+
+    const fallback = "https://orbit.example.com/?workspace=ha";
+    expect(buildOrbitAndroidAppUrl("ha", fallback, androidChrome)).toBe(
+      `intent://open?workspace=ha#Intent;scheme=orbit;package=com.johnan.orbit;S.browser_fallback_url=${encodeURIComponent(fallback)};end`,
+    );
+    expect(buildOrbitAndroidAppUrl("ha", fallback, androidFirefox)).toBe(
+      "orbit://open?workspace=ha",
+    );
+    expect(buildOrbitAndroidAppUrl(null, "https://orbit.example.com", androidChrome)).toBe(
+      `intent://open#Intent;scheme=orbit;package=com.johnan.orbit;S.browser_fallback_url=${encodeURIComponent("https://orbit.example.com")};end`,
+    );
+    expect(buildOrbitAndroidAppUrl(null, null, androidFirefox)).toBe("orbit://open");
+    expect(buildOrbitAndroidAppUrl("../bad", "https://orbit.example.com", androidFirefox)).toBe(
+      "orbit://open",
+    );
+    expect(buildOrbitAndroidAppUrl("ha", "javascript:alert(1)", androidChrome)).toBe(
+      "orbit://open?workspace=ha",
+    );
+  });
+
+  it("extracts and sanitizes Orbit workspace IDs from URLs", () => {
+    expect(extractOrbitWorkspaceFromUrl("https://orbit.example.com/?workspace=ha")).toBe("ha");
+    expect(extractOrbitWorkspaceFromUrl("https://orbit.example.com/?workspace=..%2Fsecret")).toBeNull();
+    expect(extractOrbitWorkspaceFromUrl("https://orbit.example.com/")).toBeNull();
+    expect(extractOrbitWorkspaceFromUrl("not-a-url")).toBeNull();
+    expect(extractOrbitWorkspaceFromUrl(null)).toBeNull();
+  });
+
+  it("computes Orbit launch targets for Android and Desktop", () => {
+    const androidChrome =
+      "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36";
+    const desktopChrome =
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
+
+    const androidTarget = getOrbitLaunchTarget({
+      orbitPublicUrl: "https://orbit.example.com",
+      workspaceId: "ha",
+      userAgent: androidChrome,
+    });
+    expect(androidTarget.isAndroid).toBe(true);
+    expect(androidTarget.webHref).toBe("https://orbit.example.com/?workspace=ha");
+    expect(androidTarget.appHref).toBe(
+      `intent://open?workspace=ha#Intent;scheme=orbit;package=com.johnan.orbit;S.browser_fallback_url=${encodeURIComponent("https://orbit.example.com/?workspace=ha")};end`,
+    );
+    expect(androidTarget.href).toBe(androidTarget.appHref);
+
+    const desktopTarget = getOrbitLaunchTarget({
+      orbitPublicUrl: "https://orbit.example.com",
+      workspaceId: "ha",
+      userAgent: desktopChrome,
+    });
+    expect(desktopTarget.isAndroid).toBe(false);
+    expect(desktopTarget.webHref).toBe("https://orbit.example.com/?workspace=ha");
+    expect(desktopTarget.appHref).toBe("orbit://open?workspace=ha");
+    expect(desktopTarget.href).toBe(desktopTarget.webHref);
+
+    const desktopNoUrl = getOrbitLaunchTarget({
+      orbitPublicUrl: null,
+      workspaceId: "ha",
+      userAgent: desktopChrome,
+    });
+    expect(desktopNoUrl.href).toBeNull();
+    expect(desktopNoUrl.webHref).toBeNull();
+    expect(desktopNoUrl.appHref).toBe("orbit://open?workspace=ha");
   });
 });

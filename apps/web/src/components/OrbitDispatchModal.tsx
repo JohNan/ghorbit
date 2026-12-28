@@ -2,7 +2,11 @@ import { type FormEvent, useEffect, useState } from "react";
 import type { OrbitDispatchAction, OrbitDispatchRequest } from "@ghorbit/shared";
 import { CheckCircle2, ExternalLink, FolderCheck, FolderPlus, Orbit, X } from "lucide-react";
 import type { OrbitDispatchResponse } from "../api/client";
-import { buildDefaultOrbitPrompt, getSafeLinkUrl } from "../utils/filters";
+import {
+  buildDefaultOrbitPrompt,
+  extractOrbitWorkspaceFromUrl,
+  getOrbitLaunchTarget,
+} from "../utils/filters";
 
 export interface OrbitDispatchTarget {
   repoName: string;
@@ -117,7 +121,11 @@ export function OrbitDispatchModal({
     }
   };
 
-  const safeOrbitLink = getSafeLinkUrl(result?.orbitUrl ?? orbitPublicUrl);
+  const targetWorkspaceId = extractOrbitWorkspaceFromUrl(result?.orbitUrl) ?? target.repoName;
+  const launch = getOrbitLaunchTarget({
+    orbitPublicUrl: result?.orbitUrl ?? orbitPublicUrl,
+    workspaceId: targetWorkspaceId,
+  });
 
   return (
     <div
@@ -193,16 +201,39 @@ export function OrbitDispatchModal({
                 </p>
               </div>
               <div className="flex flex-wrap items-center justify-end gap-2">
-                {safeOrbitLink && (
-                  <a
-                    href={safeOrbitLink}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
-                  >
-                    <ExternalLink className="h-3.5 w-3.5" />
-                    <span>Open Orbit Web UI</span>
-                  </a>
+                {launch.isAndroid ? (
+                  <>
+                    <a
+                      href={launch.appHref}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Open in Orbit App</span>
+                    </a>
+                    {launch.webHref && (
+                      <a
+                        href={launch.webHref}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-300 hover:bg-slate-800"
+                      >
+                        <ExternalLink className="h-3.5 w-3.5" />
+                        <span>Web UI</span>
+                      </a>
+                    )}
+                  </>
+                ) : (
+                  launch.webHref && (
+                    <a
+                      href={launch.webHref}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-emerald-500"
+                    >
+                      <ExternalLink className="h-3.5 w-3.5" />
+                      <span>Open Orbit Web UI</span>
+                    </a>
+                  )
                 )}
                 <button
                   type="button"
@@ -269,15 +300,15 @@ export function OrbitDispatchModal({
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
                 <div>
-                  {safeOrbitLink && (
+                  {launch.href && (
                     <a
-                      href={safeOrbitLink}
-                      target="_blank"
-                      rel="noopener noreferrer"
+                      href={launch.href}
+                      target={launch.isAndroid ? undefined : "_blank"}
+                      rel={launch.isAndroid ? undefined : "noopener noreferrer"}
                       className="inline-flex items-center gap-1 text-xs text-slate-400 hover:text-slate-200"
                     >
                       <ExternalLink className="h-3 w-3" />
-                      <span>Orbit UI</span>
+                      <span>{launch.isAndroid ? "Open Orbit App" : "Orbit UI"}</span>
                     </a>
                   )}
                 </div>

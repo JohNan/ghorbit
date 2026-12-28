@@ -245,6 +245,108 @@ export function getSafeLinkUrl(url: string | null | undefined): string {
   return sanitizeMarkdownUrl(url);
 }
 
+// eslint-disable-next-line no-control-regex
+const ORBIT_CONTROL_CHAR_REGEX = /[\u0000-\u001F\u007F]/;
+
+export function sanitizeOrbitWorkspaceId(workspaceId: string | null | undefined): string | null {
+  if (typeof workspaceId !== "string") {
+    return null;
+  }
+  const trimmed = workspaceId.trim();
+  if (
+    !trimmed ||
+    trimmed === "." ||
+    trimmed === ".." ||
+    trimmed.includes("/") ||
+    trimmed.includes("\\") ||
+    trimmed.length > 128 ||
+    ORBIT_CONTROL_CHAR_REGEX.test(trimmed)
+  ) {
+    return null;
+  }
+  return trimmed;
+}
+
+export function isAndroidUserAgent(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  return /Android/i.test(ua);
+}
+
+export function isAndroidChromiumUserAgent(userAgent?: string): boolean {
+  const ua = userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : "");
+  return (
+    /Android/i.test(ua) &&
+    /(Chrome|CriOS|EdgA|SamsungBrowser|OPR|Brave)/i.test(ua) &&
+    !/(Firefox|FxiOS)/i.test(ua)
+  );
+}
+
+export function buildOrbitWorkspaceUrl(
+  orbitPublicUrl: string | null | undefined,
+  workspaceId?: string | null,
+): string | null {
+  const safeBase = getSafeLinkUrl(orbitPublicUrl);
+  if (!safeBase) {
+    return null;
+  }
+  const cleanId = sanitizeOrbitWorkspaceId(workspaceId);
+  if (!cleanId) {
+    return safeBase;
+  }
+  try {
+    const url = new URL(safeBase);
+    url.searchParams.set("workspace", cleanId);
+    return url.toString();
+  } catch {
+    return safeBase;
+  }
+}
+
+export function buildOrbitAndroidAppUrl(
+  workspaceId?: string | null,
+  fallbackWebUrl?: string | null,
+  userAgent?: string,
+): string {
+  const cleanId = sanitizeOrbitWorkspaceId(workspaceId);
+  const query = cleanId ? `?workspace=${encodeURIComponent(cleanId)}` : "";
+  const safeFallback = getSafeLinkUrl(fallbackWebUrl);
+  if (safeFallback && isAndroidChromiumUserAgent(userAgent)) {
+    return `intent://open${query}#Intent;scheme=orbit;package=com.johnan.orbit;S.browser_fallback_url=${encodeURIComponent(safeFallback)};end`;
+  }
+  return `orbit://open${query}`;
+}
+
+export function extractOrbitWorkspaceFromUrl(rawUrl: string | null | undefined): string | null {
+  if (!rawUrl) {
+    return null;
+  }
+  try {
+    const parsed = new URL(rawUrl);
+    return sanitizeOrbitWorkspaceId(parsed.searchParams.get("workspace"));
+  } catch {
+    return null;
+  }
+}
+
+export interface OrbitLaunchTarget {
+  href: string | null;
+  webHref: string | null;
+  appHref: string;
+  isAndroid: boolean;
+}
+
+export function getOrbitLaunchTarget(opts: {
+  orbitPublicUrl?: string | null;
+  workspaceId?: string | null;
+  userAgent?: string;
+}): OrbitLaunchTarget {
+  const isAndroid = isAndroidUserAgent(opts.userAgent);
+  const webHref = buildOrbitWorkspaceUrl(opts.orbitPublicUrl, opts.workspaceId);
+  const appHref = buildOrbitAndroidAppUrl(opts.workspaceId, webHref, opts.userAgent);
+  const href = isAndroid ? appHref : webHref;
+  return { href, webHref, appHref, isAndroid };
+}
+
 export function parseLabelInput(raw: string): string[] {
   const seen = new Set<string>();
   const result: string[] = [];

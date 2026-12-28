@@ -20,9 +20,9 @@ import {
 import {
   type BadgeTone,
   getCiStatusMeta,
+  getOrbitLaunchTarget,
   getReleaseStatusMeta,
   getReviewDecisionMeta,
-  getSafeLinkUrl,
   normalizeHexColor,
 } from "../utils/filters";
 
@@ -164,16 +164,16 @@ export function OrbitSessionBadge({
       ? session.agentState || "Orbit live"
       : "Orbit idle";
 
-  const safeHref = getSafeLinkUrl(orbitPublicUrl);
+  const launch = getOrbitLaunchTarget({ orbitPublicUrl, workspaceId: session.id });
   const title = `Session ${session.id}${session.title ? ` — ${session.title}` : ""}`;
   const className = `inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px] font-medium ${toneClass}`;
 
-  if (safeHref) {
+  if (launch.href) {
     return (
       <a
-        href={safeHref}
-        target="_blank"
-        rel="noopener noreferrer"
+        href={launch.href}
+        target={launch.isAndroid ? undefined : "_blank"}
+        rel={launch.isAndroid ? undefined : "noopener noreferrer"}
         onClick={(e) => e.stopPropagation()}
         className={`${className} transition hover:brightness-110`}
         title={title}
