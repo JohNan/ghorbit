@@ -155,21 +155,23 @@ const REPO_SELECTION_FIELDS = `
 
 const LIST_REPOS_QUERY = `
 query ListOwnedRepos($cursor: String) {
-  viewer { login }
-  repositories(
-    first: 100
-    ownerAffiliations: OWNER
-    isFork: false
-    isArchived: false
-    orderBy: { field: PUSHED_AT, direction: DESC }
-    after: $cursor
-  ) {
-    pageInfo {
-      hasNextPage
-      endCursor
-    }
-    nodes {
-      ${REPO_SELECTION_FIELDS}
+  viewer {
+    login
+    repositories(
+      first: 8
+      ownerAffiliations: OWNER
+      isFork: false
+      isArchived: false
+      orderBy: { field: PUSHED_AT, direction: DESC }
+      after: $cursor
+    ) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ${REPO_SELECTION_FIELDS}
+      }
     }
   }
   rateLimit {
@@ -287,10 +289,12 @@ interface GqlRepoNode {
 }
 
 interface ListReposResponse {
-  viewer: { login: string };
-  repositories: {
-    pageInfo: { hasNextPage: boolean; endCursor: string | null };
-    nodes: Array<GqlRepoNode | null> | null;
+  viewer: {
+    login: string;
+    repositories: {
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      nodes: Array<GqlRepoNode | null> | null;
+    };
   };
   rateLimit?: { remaining: number; resetAt: string; cost: number } | null;
 }
@@ -298,6 +302,39 @@ interface ListReposResponse {
 interface SingleRepoResponse {
   repository: GqlRepoNode | null;
   rateLimit?: { remaining: number; resetAt: string; cost: number } | null;
+}
+
+interface GraphqlPartialErrorShape {
+  data?: unknown;
+  errors?: unknown;
+}
+
+function extractRecoverablePartialData<T>(error: unknown): T | null {
+  if (typeof error !== "object" || error === null) {
+    return null;
+  }
+  const candidate = error as GraphqlPartialErrorShape;
+  if (typeof candidate.data !== "object" || candidate.data === null) {
+    return null;
+  }
+  if (!Array.isArray(candidate.errors) || candidate.errors.length === 0) {
+    return null;
+  }
+
+  const allRecoverable = candidate.errors.every((entry) => {
+    if (typeof entry !== "object" || entry === null) {
+      return false;
+    }
+    const err = entry as { type?: unknown; path?: unknown };
+    return (
+      err.type === "FORBIDDEN" &&
+      Array.isArray(err.path) &&
+      err.path.length > 0 &&
+      err.path[err.path.length - 1] === "statusCheckRollup"
+    );
+  });
+
+  return allRecoverable ? (candidate.data as T) : null;
 }
 
 function normalizeCiState(raw: string | null | undefined): CiState {
@@ -515,6 +552,7 @@ export class GitHubSyncService {
   private viewerLogin: string | null;
   private activeSync: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
+  private warnedStatusCheckPermission = false;
 
   constructor(options: {
     config: AppConfig;
@@ -611,9 +649,32 @@ export class GitHubSyncService {
     }
   }
 
+  private async queryGraphql<T>(
+    query: string,
+    variables: Record<string, unknown>,
+  ): Promise<T> {
+    if (!this.graphqlClient) {
+      throw new Error("GitHub GraphQL client is not configured");
+    }
+    try {
+      return (await this.graphqlClient(query, variables)) as T;
+    } catch (error) {
+      const partial = extractRecoverablePartialData<T>(error);
+      if (partial !== null) {
+        if (!this.warnedStatusCheckPermission) {
+          this.warnedStatusCheckPermission = true;
+          this.logger.warn(
+            "GitHub token lacks Checks/Commit statuses read permission for statusCheckRollup; continuing without CI rollups",
+          );
+        }
+        return partial;
+      }
+      throw error;
+    }
+  }
+
   private async runFullSync(): Promise<void> {
-    const graphql = this.graphqlClient;
-    if (!graphql) {
+    if (!this.graphqlClient) {
       return;
     }
 
@@ -628,9 +689,10 @@ export class GitHubSyncService {
 
     try {
       while (hasNextPage) {
-        const response = (await graphql(LIST_REPOS_QUERY, {
-          cursor,
-        })) as ListReposResponse;
+        const response: ListReposResponse = await this.queryGraphql<ListReposResponse>(
+          LIST_REPOS_QUERY,
+          { cursor },
+        );
 
         if (!this.viewerLogin && response.viewer.login) {
           this.viewerLogin = response.viewer.login;
@@ -641,15 +703,15 @@ export class GitHubSyncService {
           rateLimitResetAt = response.rateLimit.resetAt;
         }
 
-        for (const node of response.repositories.nodes ?? []) {
+        for (const node of response.viewer.repositories.nodes ?? []) {
           if (!node) {
             continue;
           }
           snapshots.push(mapRepoNode(node));
         }
 
-        hasNextPage = response.repositories.pageInfo.hasNextPage;
-        cursor = response.repositories.pageInfo.endCursor;
+        hasNextPage = response.viewer.repositories.pageInfo.hasNextPage;
+        cursor = response.viewer.repositories.pageInfo.endCursor;
         if (hasNextPage && !cursor) {
           break;
         }
@@ -717,10 +779,10 @@ export class GitHubSyncService {
       return;
     }
 
-    const response = (await this.graphqlClient(SINGLE_REPO_QUERY, {
+    const response = await this.queryGraphql<SingleRepoResponse>(SINGLE_REPO_QUERY, {
       owner,
       name: repoName,
-    })) as SingleRepoResponse;
+    });
 
     if (!response.repository) {
       return;

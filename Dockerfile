@@ -23,7 +23,7 @@ COPY packages/shared ./packages/shared
 COPY apps/server ./apps/server
 COPY apps/web ./apps/web
 
-RUN pnpm run build && pnpm prune --prod
+RUN pnpm run build && pnpm install --prod --frozen-lockfile --offline
 
 FROM node:24.15.0-slim AS runtime
 
