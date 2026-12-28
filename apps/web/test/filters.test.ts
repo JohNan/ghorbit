@@ -13,6 +13,7 @@ import {
   getLatestPublishedRelease,
   getReleaseStatusMeta,
   groupDependabotByRepo,
+  groupIssuesByRepo,
   hasActiveFilters,
   hasNewerPrerelease,
   isDependabotGreen,
@@ -441,6 +442,117 @@ describe("filters & formatting utilities", () => {
 
     const gamma = groups[3]!;
     expect(gamma.pendingCount).toBe(1);
+  });
+
+  it("groups and sorts open issues by repository", () => {
+    expect(groupIssuesByRepo([])).toEqual([]);
+
+    const sampleSession = {
+      id: "sess-1",
+      running: true,
+      cols: 80,
+      rows: 24,
+      attachedClients: 1,
+      waitingConfirmation: false,
+      unreadAttention: false,
+      lastActivityEpochMs: 1000,
+    };
+
+    const groups = groupIssuesByRepo([
+      makeIssue({
+        repoName: "zeta-repo",
+        repoOwner: "acme",
+        repoIsPrivate: true,
+        repoGroups: ["backend"],
+        number: 2,
+        updatedAt: "2026-01-02T12:00:00.000Z",
+        isUnread: false,
+        orbitSession: sampleSession,
+        localWorkspaceExists: true,
+      }),
+      makeIssue({
+        repoName: "zeta-repo",
+        repoOwner: "acme",
+        repoIsPrivate: true,
+        repoGroups: ["backend"],
+        number: 5,
+        updatedAt: "2026-01-02T12:00:00.000Z",
+        isUnread: true,
+        orbitSession: sampleSession,
+        localWorkspaceExists: true,
+      }),
+      makeIssue({
+        repoName: "zeta-repo",
+        repoOwner: "acme",
+        repoIsPrivate: true,
+        repoGroups: ["backend"],
+        number: 1,
+        updatedAt: "2026-01-01T08:00:00.000Z",
+        isUnread: true,
+        orbitSession: sampleSession,
+        localWorkspaceExists: true,
+      }),
+      makeIssue({
+        repoName: "alpha-repo",
+        repoOwner: "octocat",
+        repoIsPrivate: false,
+        repoGroups: ["web"],
+        number: 9,
+        updatedAt: "2026-01-02T12:00:00.000Z",
+        isUnread: false,
+        orbitSession: null,
+        localWorkspaceExists: false,
+      }),
+      makeIssue({
+        repoName: "beta-repo",
+        repoOwner: "octocat",
+        repoIsPrivate: false,
+        repoGroups: [],
+        number: 3,
+        updatedAt: "2026-01-05T12:00:00.000Z",
+        isUnread: true,
+      }),
+      makeIssue({
+        repoName: "invalid-date-z",
+        number: 1,
+        updatedAt: "not-a-date",
+        isUnread: false,
+      }),
+      makeIssue({
+        repoName: "invalid-date-a",
+        number: 4,
+        updatedAt: "still-invalid",
+        isUnread: false,
+      }),
+    ]);
+
+    expect(groups.map((g) => g.repoName)).toEqual([
+      "beta-repo",
+      "alpha-repo",
+      "zeta-repo",
+      "invalid-date-a",
+      "invalid-date-z",
+    ]);
+
+    const zeta = groups[2]!;
+    expect(zeta.repoOwner).toBe("acme");
+    expect(zeta.repoIsPrivate).toBe(true);
+    expect(zeta.repoGroups).toEqual(["backend"]);
+    expect(zeta.orbitSession).toEqual(sampleSession);
+    expect(zeta.localWorkspaceExists).toBe(true);
+    expect(zeta.issues.map((i) => i.number)).toEqual([5, 2, 1]);
+    expect(zeta.unreadCount).toBe(2);
+    expect(zeta.latestUpdatedAt).toBe("2026-01-02T12:00:00.000Z");
+
+    const alpha = groups[1]!;
+    expect(alpha.unreadCount).toBe(0);
+    expect(alpha.orbitSession).toBeNull();
+    expect(alpha.localWorkspaceExists).toBe(false);
+    expect(alpha.latestUpdatedAt).toBe("2026-01-02T12:00:00.000Z");
+
+    const beta = groups[0]!;
+    expect(beta.unreadCount).toBe(1);
+    expect(beta.latestUpdatedAt).toBe("2026-01-05T12:00:00.000Z");
   });
 
   it("resolves latest published releases, newer prereleases, and ISO dates", () => {

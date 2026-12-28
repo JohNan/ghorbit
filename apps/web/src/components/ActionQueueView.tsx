@@ -1,4 +1,4 @@
-import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type BulkMergeResultItem,
   type Issue,
@@ -32,10 +32,12 @@ import {
 } from "lucide-react";
 import {
   type DependabotRepoGroup,
+  type IssueRepoGroup,
   countGreenDependabot,
   formatRelativeTime,
   getSafeLinkUrl,
   groupDependabotByRepo,
+  groupIssuesByRepo,
   isDependabotGreen,
 } from "../utils/filters";
 import {
@@ -132,10 +134,15 @@ export function ActionQueueView({
   const [mergingRepo, setMergingRepo] = useState<string | null>(null);
   const [bulkResults, setBulkResults] = useState<BulkMergeResultItem[] | null>(null);
   const [expandedDependabotRepos, setExpandedDependabotRepos] = useState<Record<string, boolean>>({});
+  const [expandedIssueRepos, setExpandedIssueRepos] = useState<Record<string, boolean>>({});
 
   const dependabotRepoGroups = useMemo(
     () => groupDependabotByRepo(dependabotPrs),
     [dependabotPrs],
+  );
+  const issueRepoGroups = useMemo(
+    () => groupIssuesByRepo(openIssues),
+    [openIssues],
   );
   const hasSearch = searchQuery.trim().length > 0;
   const prevHasSearchRef = useRef(hasSearch);
@@ -143,6 +150,7 @@ export function ActionQueueView({
   useEffect(() => {
     if (prevHasSearchRef.current && !hasSearch) {
       setExpandedDependabotRepos({});
+      setExpandedIssueRepos({});
     }
     prevHasSearchRef.current = hasSearch;
   }, [hasSearch]);
@@ -163,6 +171,24 @@ export function ActionQueueView({
 
   const handleExpandDependabotRepo = useCallback((repoName: string) => {
     setExpandedDependabotRepos((prev) => (prev[repoName] ? prev : { ...prev, [repoName]: true }));
+  }, []);
+
+  const isIssueRepoExpanded = (repoName: string) => expandedIssueRepos[repoName] ?? hasSearch;
+  const allIssueReposExpanded =
+    issueRepoGroups.length > 0 &&
+    issueRepoGroups.every((g) => isIssueRepoExpanded(g.repoName));
+
+  const handleToggleAllIssueRepos = () => {
+    const nextOpen = !allIssueReposExpanded;
+    const next: Record<string, boolean> = {};
+    for (const g of issueRepoGroups) {
+      next[g.repoName] = nextOpen;
+    }
+    setExpandedIssueRepos(next);
+  };
+
+  const handleExpandIssueRepo = useCallback((repoName: string) => {
+    setExpandedIssueRepos((prev) => (prev[repoName] ? prev : { ...prev, [repoName]: true }));
   }, []);
 
   const greenDependabot = dependabotPrs.filter(isDependabotGreen);
@@ -747,146 +773,46 @@ export function ActionQueueView({
         expanded={expandedSections.issues}
         onToggle={() => setExpandedSections((p) => ({ ...p, issues: !p.issues }))}
         emptyMessage="No open issues match your current filters."
-      >
-        {openIssues.map((issue) => {
-          const key = buildIssueTargetKey(issue.repoName, issue.number);
-          const isBusy = Boolean(busyKeys[key]);
-          const isExpanded = Boolean(expandedIssueBodies[key]);
-
-          return (
-            <div
-              key={key}
-              className={`space-y-3 p-4 ${issue.isSnoozed ? "opacity-65" : ""}`}
+        headerAction={
+          issueRepoGroups.length > 0 ? (
+            <button
+              type="button"
+              aria-expanded={allIssueReposExpanded}
+              onClick={handleToggleAllIssueRepos}
+              className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100"
             >
-              <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
-                <div className="min-w-0 flex-1 space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    {issue.isUnread && (
-                      <span className="h-2 w-2 rounded-full bg-indigo-400" title="Updated since last seen" />
-                    )}
-                    <span className="gho-mono text-xs font-semibold text-indigo-300">
-                      {issue.repoName}#{issue.number}
-                    </span>
-                    <VisibilityBadge isPrivate={issue.repoIsPrivate} />
-                    {orbitEnabled && <OrbitSessionBadge session={issue.orbitSession} />}
-                    <GroupChips groupIds={issue.repoGroups} groups={groups} />
-                    {issue.labels.map((label) => (
-                      <span
-                        key={label.name}
-                        className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-200"
-                      >
-                        <span
-                          className="mr-1 inline-block h-1.5 w-1.5 rounded-full"
-                          style={{
-                            backgroundColor: /^[0-9a-fA-F]{6}$/.test(label.color)
-                              ? `#${label.color}`
-                              : "#64748b",
-                          }}
-                        />
-                        {label.name}
-                      </span>
-                    ))}
-                  </div>
-                  <div>
-                    <GitHubTitleLink href={issue.url} className="text-sm font-medium">
-                      {issue.title}
-                    </GitHubTitleLink>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-                    <span>@{issue.author}</span>
-                    <span>
-                      {issue.commentsCount} comment{issue.commentsCount === 1 ? "" : "s"}
-                    </span>
-                    <span>{formatRelativeTime(issue.updatedAt)}</span>
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <ActionButton
-                    icon={
-                      isExpanded ? (
-                        <ChevronDown className="h-3.5 w-3.5" />
-                      ) : (
-                        <ChevronRight className="h-3.5 w-3.5" />
-                      )
-                    }
-                    label={isExpanded ? "Hide" : "Preview"}
-                    onClick={() =>
-                      setExpandedIssueBodies((prev) => ({ ...prev, [key]: !prev[key] }))
-                    }
-                  />
-                  <ActionButton
-                    disabled={isBusy}
-                    icon={<MessageSquare className="h-3.5 w-3.5" />}
-                    label="Comment"
-                    onClick={() =>
-                      onOpenCommentModal({
-                        mode: "comment",
-                        kind: "issue",
-                        repoName: issue.repoName,
-                        number: issue.number,
-                        title: issue.title,
-                      })
-                    }
-                  />
-                  <ActionButton
-                    disabled={isBusy}
-                    icon={<Tag className="h-3.5 w-3.5" />}
-                    label="Labels"
-                    onClick={() =>
-                      onOpenCommentModal({
-                        mode: "labels",
-                        repoName: issue.repoName,
-                        number: issue.number,
-                        title: issue.title,
-                        initialLabels: issue.labels.map((l) => l.name),
-                      })
-                    }
-                  />
-                  <ActionButton
-                    disabled={isBusy}
-                    tone="rose"
-                    icon={<CheckCircle2 className="h-3.5 w-3.5" />}
-                    label="Close"
-                    onClick={() => void withBusy(key, () => onCloseIssue(issue.repoName, issue.number))}
-                  />
-                  {orbitEnabled && (
-                    <ActionButton
-                      tone="emerald"
-                      icon={<Orbit className="h-3.5 w-3.5" />}
-                      label="Fix"
-                      onClick={() =>
-                        onOpenOrbitModal({
-                          repoName: issue.repoName,
-                          action: "fix_issue",
-                          targetType: "issue",
-                          targetNumber: issue.number,
-                          targetTitle: issue.title,
-                          targetUrl: issue.url,
-                          localWorkspaceExists: issue.localWorkspaceExists,
-                        })
-                      }
-                    />
-                  )}
-                  <SnoozePopover
-                    isSnoozed={issue.isSnoozed}
-                    snoozedUntil={issue.snoozedUntil}
-                    snoozeUntilActivity={issue.snoozeUntilActivity}
-                    disabled={isBusy}
-                    onSnooze={(opts) => onSnooze("issue", key, opts)}
-                    onUnsnooze={() => onUnsnooze("issue", key)}
-                  />
-                </div>
-              </div>
-
-              {isExpanded && (
-                <div className="rounded-lg border border-slate-800 bg-[#090d14] p-4">
-                  <SafeMarkdown content={issue.body} />
-                </div>
-              )}
-            </div>
-          );
-        })}
+              {allIssueReposExpanded ? "Collapse all" : "Expand all"}
+            </button>
+          ) : null
+        }
+      >
+        {issueRepoGroups.map((group) => (
+          <IssueRepoGroupRow
+            key={group.repoName}
+            group={group}
+            groups={groups}
+            isExpanded={isIssueRepoExpanded(group.repoName)}
+            onToggle={() =>
+              setExpandedIssueRepos((prev) => ({
+                ...prev,
+                [group.repoName]: !(prev[group.repoName] ?? hasSearch),
+              }))
+            }
+            onExpandFromSearch={handleExpandIssueRepo}
+            busyKeys={busyKeys}
+            expandedIssueBodies={expandedIssueBodies}
+            onToggleIssueBody={(key) =>
+              setExpandedIssueBodies((prev) => ({ ...prev, [key]: !prev[key] }))
+            }
+            orbitEnabled={orbitEnabled}
+            withBusy={withBusy}
+            onCloseIssue={onCloseIssue}
+            onSnooze={onSnooze}
+            onUnsnooze={onUnsnooze}
+            onOpenCommentModal={onOpenCommentModal}
+            onOpenOrbitModal={onOpenOrbitModal}
+          />
+        ))}
       </QueueSection>
 
       {/* 5. Dependabot / Bot PRs */}
@@ -995,6 +921,288 @@ export function ActionQueueView({
   );
 }
 
+function RepoGroupDisclosure({
+  repoName,
+  isExpanded,
+  onToggle,
+  onExpandFromSearch,
+  headerContent,
+  headerAction,
+  children,
+}: {
+  repoName: string;
+  isExpanded: boolean;
+  onToggle: () => void;
+  onExpandFromSearch: (repoName: string) => void;
+  headerContent: ReactNode;
+  headerAction?: ReactNode;
+  children: ReactNode;
+}) {
+  const panelId = useId();
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (isExpanded) {
+      el.removeAttribute("hidden");
+    } else {
+      el.setAttribute("hidden", "until-found");
+    }
+  }, [isExpanded]);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const handleBeforeMatch = () => {
+      onExpandFromSearch(repoName);
+    };
+    el.addEventListener("beforematch", handleBeforeMatch);
+    return () => el.removeEventListener("beforematch", handleBeforeMatch);
+  }, [repoName, onExpandFromSearch]);
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-[#151e2e]/70">
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          aria-controls={panelId}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+        >
+          <ChevronRight
+            className={`h-4 w-4 shrink-0 text-slate-400 motion-safe:transition-transform ${
+              isExpanded ? "rotate-90" : ""
+            }`}
+            aria-hidden="true"
+          />
+          {headerContent}
+        </button>
+        {headerAction}
+      </div>
+
+      <div id={panelId} ref={bodyRef}>
+        <div className="divide-y divide-slate-800/70 border-t border-slate-800/70 bg-[#090d14]/60">
+          {children}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function IssueRepoGroupRow({
+  group,
+  groups,
+  isExpanded,
+  onToggle,
+  onExpandFromSearch,
+  busyKeys,
+  expandedIssueBodies,
+  onToggleIssueBody,
+  orbitEnabled,
+  withBusy,
+  onCloseIssue,
+  onSnooze,
+  onUnsnooze,
+  onOpenCommentModal,
+  onOpenOrbitModal,
+}: {
+  group: IssueRepoGroup;
+  groups: RepoGroup[];
+  isExpanded: boolean;
+  onToggle: () => void;
+  onExpandFromSearch: (repoName: string) => void;
+  busyKeys: Record<string, boolean>;
+  expandedIssueBodies: Record<string, boolean>;
+  onToggleIssueBody: (key: string) => void;
+  orbitEnabled: boolean;
+  withBusy: (key: string, fn: () => Promise<unknown>) => Promise<void>;
+  onCloseIssue: (repo: string, number: number) => Promise<unknown>;
+  onSnooze: (
+    targetType: "pr" | "issue" | "release",
+    targetKey: string,
+    opts: { until?: string | null; untilActivity?: boolean },
+  ) => Promise<unknown>;
+  onUnsnooze: (targetType: "pr" | "issue" | "release", targetKey: string) => Promise<unknown>;
+  onOpenCommentModal: (target: CommentModalTarget) => void;
+  onOpenOrbitModal: (target: OrbitDispatchTarget) => void;
+}) {
+  return (
+    <RepoGroupDisclosure
+      repoName={group.repoName}
+      isExpanded={isExpanded}
+      onToggle={onToggle}
+      onExpandFromSearch={onExpandFromSearch}
+      headerContent={
+        <>
+          {group.unreadCount > 0 && (
+            <span
+              className="h-2 w-2 rounded-full bg-indigo-400"
+              title="Updated since last seen"
+            />
+          )}
+          <span className="gho-mono text-sm font-semibold text-indigo-300">{group.repoName}</span>
+          <VisibilityBadge isPrivate={group.repoIsPrivate} />
+          <GroupChips groupIds={group.repoGroups} groups={groups} />
+          {orbitEnabled && <OrbitSessionBadge session={group.orbitSession} />}
+          <span className="gho-mono rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+            {group.issues.length} issue{group.issues.length === 1 ? "" : "s"}
+          </span>
+          {group.unreadCount > 0 && (
+            <span className="gho-mono rounded-full border border-indigo-500/30 bg-indigo-500/12 px-2 py-0.5 text-[11px] font-medium text-indigo-300">
+              {group.unreadCount} unread
+            </span>
+          )}
+          <span className="text-[11px] text-slate-500">
+            updated {formatRelativeTime(group.latestUpdatedAt)}
+          </span>
+        </>
+      }
+    >
+      {group.issues.map((issue) => {
+        const key = buildIssueTargetKey(issue.repoName, issue.number);
+        const isBusy = Boolean(busyKeys[key]);
+        const isBodyExpanded = Boolean(expandedIssueBodies[key]);
+
+        return (
+          <div
+            key={key}
+            className={`space-y-3 py-3 pl-8 pr-4 ${issue.isSnoozed ? "opacity-65" : ""}`}
+          >
+            <div className="flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between">
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {issue.isUnread && (
+                    <span
+                      className="h-2 w-2 rounded-full bg-indigo-400"
+                      title="Updated since last seen"
+                    />
+                  )}
+                  <span className="gho-mono text-xs font-semibold text-slate-300">
+                    #{issue.number}
+                  </span>
+                  {issue.labels.map((label) => (
+                    <span
+                      key={label.name}
+                      className="rounded-full border border-slate-700 bg-slate-800 px-2 py-0.5 text-[10px] font-medium text-slate-200"
+                    >
+                      <span
+                        className="mr-1 inline-block h-1.5 w-1.5 rounded-full"
+                        style={{
+                          backgroundColor: /^[0-9a-fA-F]{6}$/.test(label.color)
+                            ? `#${label.color}`
+                            : "#64748b",
+                        }}
+                      />
+                      {label.name}
+                    </span>
+                  ))}
+                </div>
+                <div>
+                  <GitHubTitleLink href={issue.url} className="text-sm font-medium">
+                    {issue.title}
+                  </GitHubTitleLink>
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                  <span>@{issue.author}</span>
+                  <span>
+                    {issue.commentsCount} comment{issue.commentsCount === 1 ? "" : "s"}
+                  </span>
+                  <span>{formatRelativeTime(issue.updatedAt)}</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                <ActionButton
+                  icon={
+                    isBodyExpanded ? (
+                      <ChevronDown className="h-3.5 w-3.5" />
+                    ) : (
+                      <ChevronRight className="h-3.5 w-3.5" />
+                    )
+                  }
+                  label={isBodyExpanded ? "Hide" : "Preview"}
+                  onClick={() => onToggleIssueBody(key)}
+                />
+                <ActionButton
+                  disabled={isBusy}
+                  icon={<MessageSquare className="h-3.5 w-3.5" />}
+                  label="Comment"
+                  onClick={() =>
+                    onOpenCommentModal({
+                      mode: "comment",
+                      kind: "issue",
+                      repoName: issue.repoName,
+                      number: issue.number,
+                      title: issue.title,
+                    })
+                  }
+                />
+                <ActionButton
+                  disabled={isBusy}
+                  icon={<Tag className="h-3.5 w-3.5" />}
+                  label="Labels"
+                  onClick={() =>
+                    onOpenCommentModal({
+                      mode: "labels",
+                      repoName: issue.repoName,
+                      number: issue.number,
+                      title: issue.title,
+                      initialLabels: issue.labels.map((l) => l.name),
+                    })
+                  }
+                />
+                <ActionButton
+                  disabled={isBusy}
+                  tone="rose"
+                  icon={<CheckCircle2 className="h-3.5 w-3.5" />}
+                  label="Close"
+                  onClick={() =>
+                    void withBusy(key, () => onCloseIssue(issue.repoName, issue.number))
+                  }
+                />
+                {orbitEnabled && (
+                  <ActionButton
+                    tone="emerald"
+                    icon={<Orbit className="h-3.5 w-3.5" />}
+                    label="Fix"
+                    onClick={() =>
+                      onOpenOrbitModal({
+                        repoName: issue.repoName,
+                        action: "fix_issue",
+                        targetType: "issue",
+                        targetNumber: issue.number,
+                        targetTitle: issue.title,
+                        targetUrl: issue.url,
+                        localWorkspaceExists: issue.localWorkspaceExists,
+                      })
+                    }
+                  />
+                )}
+                <SnoozePopover
+                  isSnoozed={issue.isSnoozed}
+                  snoozedUntil={issue.snoozedUntil}
+                  snoozeUntilActivity={issue.snoozeUntilActivity}
+                  disabled={isBusy}
+                  onSnooze={(opts) => onSnooze("issue", key, opts)}
+                  onUnsnooze={() => onUnsnooze("issue", key)}
+                />
+              </div>
+            </div>
+
+            {isBodyExpanded && (
+              <div className="rounded-lg border border-slate-800 bg-[#090d14] p-4">
+                <SafeMarkdown content={issue.body} />
+              </div>
+            )}
+          </div>
+        );
+      })}
+    </RepoGroupDisclosure>
+  );
+}
+
 function DependabotRepoGroupRow({
   group,
   groups,
@@ -1038,43 +1246,14 @@ function DependabotRepoGroupRow({
   onUnsnooze: (targetType: "pr" | "issue" | "release", targetKey: string) => Promise<unknown>;
   onOpenOrbitModal: (target: OrbitDispatchTarget) => void;
 }) {
-  const bodyRef = useRef<HTMLDivElement>(null);
-
-  useLayoutEffect(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    if (isExpanded) {
-      el.removeAttribute("hidden");
-    } else {
-      el.setAttribute("hidden", "until-found");
-    }
-  }, [isExpanded]);
-
-  useEffect(() => {
-    const el = bodyRef.current;
-    if (!el) return;
-    const handleBeforeMatch = () => {
-      onExpandFromSearch(group.repoName);
-    };
-    el.addEventListener("beforematch", handleBeforeMatch);
-    return () => el.removeEventListener("beforematch", handleBeforeMatch);
-  }, [group.repoName, onExpandFromSearch]);
-
   return (
-    <div>
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-[#151e2e]/70">
-        <button
-          type="button"
-          aria-expanded={isExpanded}
-          onClick={onToggle}
-          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
-        >
-          <ChevronRight
-            className={`h-4 w-4 shrink-0 text-slate-400 motion-safe:transition-transform ${
-              isExpanded ? "rotate-90" : ""
-            }`}
-            aria-hidden="true"
-          />
+    <RepoGroupDisclosure
+      repoName={group.repoName}
+      isExpanded={isExpanded}
+      onToggle={onToggle}
+      onExpandFromSearch={onExpandFromSearch}
+      headerContent={
+        <>
           {group.unreadCount > 0 && (
             <span
               className="h-2 w-2 rounded-full bg-indigo-400"
@@ -1107,9 +1286,10 @@ function DependabotRepoGroupRow({
               {group.pendingCount} pending
             </span>
           )}
-        </button>
-
-        {group.greenPrs.length > 0 && (
+        </>
+      }
+      headerAction={
+        group.greenPrs.length > 0 ? (
           <button
             type="button"
             disabled={bulkMerging || mergingRepo !== null}
@@ -1123,142 +1303,137 @@ function DependabotRepoGroupRow({
                 : `Merge Green (${group.greenPrs.length})`}
             </span>
           </button>
-        )}
-      </div>
+        ) : undefined
+      }
+    >
+      {group.prs.map((pr) => {
+        const key = buildPrTargetKey(pr.repoName, pr.number);
+        const method = getSelectedMethod(pr);
+        const isBusy = Boolean(busyKeys[key]);
+        const isGreen = isDependabotGreen(pr);
+        const isFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
 
-      <div
-        ref={bodyRef}
-        className="divide-y divide-slate-800/70 border-t border-slate-800/70 bg-[#090d14]/60"
-      >
-        {group.prs.map((pr) => {
-          const key = buildPrTargetKey(pr.repoName, pr.number);
-          const method = getSelectedMethod(pr);
-          const isBusy = Boolean(busyKeys[key]);
-          const isGreen = isDependabotGreen(pr);
-          const isFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
-
-          return (
-            <div
-              key={key}
-              className={`flex flex-col gap-2.5 py-3 pl-8 pr-4 lg:flex-row lg:items-center lg:justify-between ${
-                pr.isSnoozed ? "opacity-65" : ""
-              }`}
-            >
-              <div className="min-w-0 flex-1 space-y-1.5">
-                <div className="flex flex-wrap items-center gap-1.5">
-                  {pr.isUnread && (
-                    <span
-                      className="h-2 w-2 rounded-full bg-indigo-400"
-                      title="Updated since last seen"
-                    />
-                  )}
-                  <span className="gho-mono text-xs font-semibold text-slate-300">
-                    #{pr.number}
-                  </span>
-                  <CiBadge state={pr.ciState} compact />
-                  {pr.mergeable === "CONFLICTING" && (
-                    <span className="rounded-full border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-200">
-                      Conflicts
-                    </span>
-                  )}
-                  {isGreen && (
-                    <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
-                      Safe
-                    </span>
-                  )}
-                </div>
-                <div>
-                  <GitHubTitleLink href={pr.url} className="text-sm font-medium">
-                    {pr.title}
-                  </GitHubTitleLink>
-                </div>
-                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
-                  <span>@{pr.author}</span>
-                  <span className="gho-mono text-slate-500">
-                    +{pr.additions}/-{pr.deletions}
-                  </span>
-                  <span>{formatRelativeTime(pr.updatedAt)}</span>
-                </div>
-              </div>
-
+        return (
+          <div
+            key={key}
+            className={`flex flex-col gap-2.5 py-3 pl-8 pr-4 lg:flex-row lg:items-center lg:justify-between ${
+              pr.isSnoozed ? "opacity-65" : ""
+            }`}
+          >
+            <div className="min-w-0 flex-1 space-y-1.5">
               <div className="flex flex-wrap items-center gap-1.5">
-                <ActionButton
-                  disabled={isBusy || bulkMerging || mergingRepo !== null}
-                  tone={isGreen ? "emerald" : "default"}
-                  icon={<GitMerge className="h-3.5 w-3.5" />}
-                  label={isBusy ? "Merging..." : "Merge"}
-                  onClick={() => void withBusy(key, () => onMergePr(pr.repoName, pr.number, method))}
-                />
-                {isFailing && (
-                  <ActionButton
-                    disabled={isBusy}
-                    tone="amber"
-                    icon={<RefreshCw className="h-3.5 w-3.5" />}
-                    label="Rerun CI"
-                    onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
+                {pr.isUnread && (
+                  <span
+                    className="h-2 w-2 rounded-full bg-indigo-400"
+                    title="Updated since last seen"
                   />
                 )}
-                {orbitEnabled && pr.mergeable === "CONFLICTING" && (
-                  <ActionButton
-                    tone="amber"
-                    icon={<Orbit className="h-3.5 w-3.5" />}
-                    label="Resolve Conflicts"
-                    onClick={() =>
-                      onOpenOrbitModal({
-                        repoName: pr.repoName,
-                        action: "resolve_conflicts",
-                        targetType: "pr",
-                        targetNumber: pr.number,
-                        targetTitle: pr.title,
-                        targetUrl: pr.url,
-                        headRefName: pr.headRefName,
-                        baseRefName: pr.baseRefName,
-                        localWorkspaceExists: pr.localWorkspaceExists,
-                      })
-                    }
-                  />
+                <span className="gho-mono text-xs font-semibold text-slate-300">
+                  #{pr.number}
+                </span>
+                <CiBadge state={pr.ciState} compact />
+                {pr.mergeable === "CONFLICTING" && (
+                  <span className="rounded-full border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-200">
+                    Conflicts
+                  </span>
                 )}
-                {orbitEnabled && (
-                  <ActionButton
-                    tone="emerald"
-                    icon={<Orbit className="h-3.5 w-3.5" />}
-                    label="/dependabot"
-                    onClick={() =>
-                      onOpenOrbitModal({
-                        repoName: pr.repoName,
-                        action: "dependabot_pr",
-                        targetType: "pr",
-                        targetNumber: pr.number,
-                        targetTitle: pr.title,
-                        targetUrl: pr.url,
-                        headRefName: pr.headRefName,
-                        baseRefName: pr.baseRefName,
-                        localWorkspaceExists: pr.localWorkspaceExists,
-                      })
-                    }
-                  />
+                {isGreen && (
+                  <span className="rounded-full border border-emerald-500/30 bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-emerald-300">
+                    Safe
+                  </span>
                 )}
-                <ActionButton
-                  disabled={isBusy}
-                  tone="rose"
-                  icon={<XCircle className="h-3.5 w-3.5" />}
-                  label="Close"
-                  onClick={() => void withBusy(key, () => onClosePr(pr.repoName, pr.number))}
-                />
-                <SnoozePopover
-                  isSnoozed={pr.isSnoozed}
-                  snoozedUntil={pr.snoozedUntil}
-                  snoozeUntilActivity={pr.snoozeUntilActivity}
-                  disabled={isBusy}
-                  onSnooze={(opts) => onSnooze("pr", key, opts)}
-                  onUnsnooze={() => onUnsnooze("pr", key)}
-                />
+              </div>
+              <div>
+                <GitHubTitleLink href={pr.url} className="text-sm font-medium">
+                  {pr.title}
+                </GitHubTitleLink>
+              </div>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+                <span>@{pr.author}</span>
+                <span className="gho-mono text-slate-500">
+                  +{pr.additions}/-{pr.deletions}
+                </span>
+                <span>{formatRelativeTime(pr.updatedAt)}</span>
               </div>
             </div>
-          );
-        })}
-      </div>
-    </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <ActionButton
+                disabled={isBusy || bulkMerging || mergingRepo !== null}
+                tone={isGreen ? "emerald" : "default"}
+                icon={<GitMerge className="h-3.5 w-3.5" />}
+                label={isBusy ? "Merging..." : "Merge"}
+                onClick={() => void withBusy(key, () => onMergePr(pr.repoName, pr.number, method))}
+              />
+              {isFailing && (
+                <ActionButton
+                  disabled={isBusy}
+                  tone="amber"
+                  icon={<RefreshCw className="h-3.5 w-3.5" />}
+                  label="Rerun CI"
+                  onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
+                />
+              )}
+              {orbitEnabled && pr.mergeable === "CONFLICTING" && (
+                <ActionButton
+                  tone="amber"
+                  icon={<Orbit className="h-3.5 w-3.5" />}
+                  label="Resolve Conflicts"
+                  onClick={() =>
+                    onOpenOrbitModal({
+                      repoName: pr.repoName,
+                      action: "resolve_conflicts",
+                      targetType: "pr",
+                      targetNumber: pr.number,
+                      targetTitle: pr.title,
+                      targetUrl: pr.url,
+                      headRefName: pr.headRefName,
+                      baseRefName: pr.baseRefName,
+                      localWorkspaceExists: pr.localWorkspaceExists,
+                    })
+                  }
+                />
+              )}
+              {orbitEnabled && (
+                <ActionButton
+                  tone="emerald"
+                  icon={<Orbit className="h-3.5 w-3.5" />}
+                  label="/dependabot"
+                  onClick={() =>
+                    onOpenOrbitModal({
+                      repoName: pr.repoName,
+                      action: "dependabot_pr",
+                      targetType: "pr",
+                      targetNumber: pr.number,
+                      targetTitle: pr.title,
+                      targetUrl: pr.url,
+                      headRefName: pr.headRefName,
+                      baseRefName: pr.baseRefName,
+                      localWorkspaceExists: pr.localWorkspaceExists,
+                    })
+                  }
+                />
+              )}
+              <ActionButton
+                disabled={isBusy}
+                tone="rose"
+                icon={<XCircle className="h-3.5 w-3.5" />}
+                label="Close"
+                onClick={() => void withBusy(key, () => onClosePr(pr.repoName, pr.number))}
+              />
+              <SnoozePopover
+                isSnoozed={pr.isSnoozed}
+                snoozedUntil={pr.snoozedUntil}
+                snoozeUntilActivity={pr.snoozeUntilActivity}
+                disabled={isBusy}
+                onSnooze={(opts) => onSnooze("pr", key, opts)}
+                onUnsnooze={() => onUnsnooze("pr", key)}
+              />
+            </div>
+          </div>
+        );
+      })}
+    </RepoGroupDisclosure>
   );
 }
 
