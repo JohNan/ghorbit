@@ -1,0 +1,170 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 430" width="100%" role="img" aria-labelledby="ml-title ml-desc" fill="none">
+  <title id="ml-title">ghOrbit Monorepo Architecture</title>
+  <desc id="ml-desc">Architecture diagram of the ghOrbit TypeScript monorepo showing @ghorbit/shared feeding @ghorbit/server and @ghorbit/web alongside the VitePress docs site, hardened Docker container setup, and mise-pinned toolchain.</desc>
+  <defs>
+    <radialGradient id="ml-glow-a" cx="16%" cy="18%" r="55%">
+      <stop offset="0%" stop-color="#38bdf8" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="ml-glow-b" cx="84%" cy="82%" r="55%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.12"/>
+      <stop offset="100%" stop-color="#090d16" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ml-bar-sky" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <linearGradient id="ml-bar-pink" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ec4899"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <marker id="ml-arrow-sky" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="ml-arrow-pink" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto">
+      <path d="M 1 2 L 8 5 L 1 8 z" fill="#ec4899"/>
+    </marker>
+    <style>
+      .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
+      .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .flow-dash-sky,
+      .flow-dash-pink {
+        opacity: 0;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .flow-dash-sky,
+        .flow-dash-pink {
+          opacity: 0.9;
+          stroke-dasharray: 5 11;
+          stroke-linecap: round;
+          animation: ml-flow-dash 2.8s linear infinite;
+        }
+        .flow-dash-pink {
+          animation-delay: 0.7s;
+        }
+        .dot-pulse {
+          animation: ml-dot-pulse 3.4s ease-in-out infinite;
+        }
+        .dot-pulse-d1 { animation-delay: 0.8s; }
+        .dot-pulse-d2 { animation-delay: 1.6s; }
+      }
+      @keyframes ml-flow-dash {
+        from { stroke-dashoffset: 32; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes ml-dot-pulse {
+        0%, 100% { opacity: 0.48; }
+        50% { opacity: 1; }
+      }
+    </style>
+  </defs>
+
+  <!-- Canvas -->
+  <rect x="1" y="1" width="918" height="428" rx="16" fill="#090d16" stroke="#1e293b" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="428" rx="16" fill="url(#ml-glow-a)"/>
+  <rect x="1" y="1" width="918" height="428" rx="16" fill="url(#ml-glow-b)"/>
+
+  <!-- Header -->
+  <text x="460" y="34" text-anchor="middle" class="sans" fill="#f1f5f9" font-size="18" font-weight="700">ghOrbit Monorepo Architecture</text>
+  <text x="460" y="54" text-anchor="middle" class="sans" fill="#94a3b8" font-size="12">TypeScript workspaces · Zero native runtime addons · Pinned via mise.toml</text>
+
+  <!-- Left Core Card: packages/shared -->
+  <rect x="32" y="80" width="256" height="198" rx="12" fill="#0f172a" stroke="#818cf8" stroke-opacity="0.5" stroke-width="1.3"/>
+  <rect x="32" y="80" width="256" height="4" rx="2" fill="#818cf8"/>
+  <rect x="48" y="96" width="122" height="19" rx="9.5" fill="#1e1b4b" stroke="#818cf8" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="109" y="109" text-anchor="middle" class="mono" fill="#c7d2fe" font-size="9.5" font-weight="700">packages/shared</text>
+  <text x="48" y="135" class="sans" fill="#f1f5f9" font-size="15" font-weight="700">@ghorbit/shared</text>
+  <text x="48" y="152" class="sans" fill="#94a3b8" font-size="11">Shared contracts &amp; helpers</text>
+
+  <rect x="48" y="164" width="224" height="28" rx="7" fill="#141d33" stroke="#818cf8" stroke-opacity="0.35" stroke-width="1"/>
+  <text x="160" y="182" text-anchor="middle" class="mono" fill="#e2e8f0" font-size="10">Zod Validation Schemas</text>
+
+  <rect x="48" y="198" width="224" height="28" rx="7" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="160" y="216" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="10">Domain Types &amp; Release States</text>
+
+  <rect x="48" y="232" width="224" height="28" rx="7" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="160" y="250" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="10">Target-Key &amp; Bot Classifiers</text>
+
+  <text x="160" y="272" text-anchor="middle" class="sans" fill="#818cf8" font-size="9.5" font-weight="600">Consumed by server &amp; web</text>
+
+  <!-- Dependency Connectors: shared -> server & web -->
+  <path d="M 288 179 L 308 179 Q 316 179 316 171 L 316 134 Q 316 126 324 126 L 340 126" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.8" marker-end="url(#ml-arrow-sky)"/>
+  <path d="M 288 179 L 308 179 Q 316 179 316 187 L 316 224 Q 316 232 324 232 L 340 232" stroke="#ec4899" stroke-opacity="0.45" stroke-width="1.8" marker-end="url(#ml-arrow-pink)"/>
+
+  <!-- Animated Telemetry Overlays -->
+  <path d="M 288 179 L 308 179 Q 316 179 316 171 L 316 134 Q 316 126 324 126 L 340 126" class="flow-dash-sky" stroke="#7dd3fc" stroke-width="2" pointer-events="none"/>
+  <path d="M 288 179 L 308 179 Q 316 179 316 187 L 316 224 Q 316 232 324 232 L 340 232" class="flow-dash-pink" stroke="#f9a8d4" stroke-width="2" pointer-events="none"/>
+
+  <!-- Right-Top App Card: apps/server -->
+  <rect x="344" y="80" width="544" height="92" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.5" stroke-width="1.3"/>
+  <rect x="344" y="80" width="544" height="4" rx="2" fill="url(#ml-bar-sky)"/>
+  <rect x="362" y="95" width="96" height="19" rx="9.5" fill="#0c2438" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="410" y="108" text-anchor="middle" class="mono" fill="#38bdf8" font-size="9.5" font-weight="700">apps/server</text>
+  <text x="470" y="109.5" class="sans" fill="#f1f5f9" font-size="14.5" font-weight="700">@ghorbit/server</text>
+  <text x="362" y="129" class="sans" fill="#94a3b8" font-size="11.5">Hono REST API · GitHub GraphQL/REST Sync · node:sqlite · OrbitBridge</text>
+
+  <rect x="362" y="139" width="114" height="22" rx="6" fill="#141d33" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="1"/>
+  <text x="419" y="153.5" text-anchor="middle" class="mono" fill="#7dd3fc" font-size="9.5">REST /api/*</text>
+
+  <rect x="486" y="139" width="128" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="550" y="153.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">node:sqlite WAL</text>
+
+  <rect x="624" y="139" width="130" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="689" y="153.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">WS TTY Framing</text>
+
+  <rect x="764" y="139" width="106" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="817" y="153.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">Static SPA</text>
+
+  <!-- Right-Bottom App Card: apps/web -->
+  <rect x="344" y="186" width="544" height="92" rx="12" fill="#0f172a" stroke="#ec4899" stroke-opacity="0.5" stroke-width="1.3"/>
+  <rect x="344" y="186" width="544" height="4" rx="2" fill="url(#ml-bar-pink)"/>
+  <rect x="362" y="201" width="82" height="19" rx="9.5" fill="#4a044e" stroke="#ec4899" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="403" y="214" text-anchor="middle" class="mono" fill="#f9a8d4" font-size="9.5" font-weight="700">apps/web</text>
+  <text x="456" y="215.5" class="sans" fill="#f1f5f9" font-size="14.5" font-weight="700">@ghorbit/web</text>
+  <text x="362" y="235" class="sans" fill="#94a3b8" font-size="11.5">React 19 · Vite · Tailwind CSS v4 · Workbox PWA Service Worker</text>
+
+  <rect x="362" y="245" width="114" height="22" rx="6" fill="#141d33" stroke="#ec4899" stroke-opacity="0.35" stroke-width="1"/>
+  <text x="419" y="259.5" text-anchor="middle" class="mono" fill="#f9a8d4" font-size="9.5">Action Queue</text>
+
+  <rect x="486" y="245" width="128" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="550" y="259.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">Release Drawer</text>
+
+  <rect x="624" y="245" width="118" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="683" y="259.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">SafeMarkdown</text>
+
+  <rect x="752" y="245" width="118" height="22" rx="6" fill="#141d33" stroke="#1e293b" stroke-width="1"/>
+  <text x="811" y="259.5" text-anchor="middle" class="mono" fill="#cbd5e1" font-size="9.5">NetworkOnly /api</text>
+
+  <!-- Bottom Support & Runtime Tier (3 equal cards) -->
+  <!-- Card 1: docs/ -->
+  <rect x="32" y="302" width="276" height="104" rx="12" fill="#0f172a" stroke="#10b981" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="32" y="302" width="276" height="4" rx="2" fill="#10b981"/>
+  <rect x="48" y="318" width="54" height="19" rx="9.5" fill="#064e3b" stroke="#10b981" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="75" y="331" text-anchor="middle" class="mono" fill="#34d399" font-size="9.5" font-weight="700">docs/</text>
+  <circle cx="288" cy="327.5" r="3.5" fill="#10b981" class="dot-pulse"/>
+  <text x="48" y="357" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">VitePress Docs Site</text>
+  <text x="48" y="376" class="mono" fill="#94a3b8" font-size="10">GitHub Pages · Vector diagrams</text>
+  <text x="48" y="393" class="mono" fill="#6ee7b7" font-size="9.5">SETUP_WITH_ORBIT.md runbook</text>
+
+  <!-- Card 2: Docker -->
+  <rect x="322" y="302" width="276" height="104" rx="12" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="322" y="302" width="276" height="4" rx="2" fill="#f59e0b"/>
+  <rect x="338" y="318" width="76" height="19" rx="9.5" fill="#451a03" stroke="#f59e0b" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="376" y="331" text-anchor="middle" class="mono" fill="#fbbf24" font-size="9" font-weight="700">Dockerfile</text>
+  <rect x="420" y="318" width="128" height="19" rx="9.5" fill="#141d33" stroke="#334155" stroke-width="1"/>
+  <text x="484" y="331" text-anchor="middle" class="mono" fill="#fcd34d" font-size="9">docker-compose.yml</text>
+  <circle cx="578" cy="327.5" r="3.5" fill="#f59e0b" class="dot-pulse dot-pulse-d1"/>
+  <text x="338" y="357" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Hardened Container</text>
+  <text x="338" y="376" class="mono" fill="#94a3b8" font-size="10">node:24.15.0-slim · UID 1000</text>
+  <text x="338" y="393" class="mono" fill="#fcd34d" font-size="9.5">read_only · cap_drop: [ALL]</text>
+
+  <!-- Card 3: mise.toml -->
+  <rect x="612" y="302" width="276" height="104" rx="12" fill="#0f172a" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1.2"/>
+  <rect x="612" y="302" width="276" height="4" rx="2" fill="#38bdf8"/>
+  <rect x="628" y="318" width="76" height="19" rx="9.5" fill="#0c2438" stroke="#38bdf8" stroke-opacity="0.45" stroke-width="1"/>
+  <text x="666" y="331" text-anchor="middle" class="mono" fill="#38bdf8" font-size="9.5" font-weight="700">mise.toml</text>
+  <circle cx="868" cy="327.5" r="3.5" fill="#38bdf8" class="dot-pulse dot-pulse-d2"/>
+  <text x="628" y="357" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Pinned Toolchain &amp; Tasks</text>
+  <text x="628" y="376" class="mono" fill="#94a3b8" font-size="10">Node 24.15.0 · pnpm 10.30.3</text>
+  <text x="628" y="393" class="mono" fill="#7dd3fc" font-size="9.5">install · dev · check · docs:build</text>
+</svg>
