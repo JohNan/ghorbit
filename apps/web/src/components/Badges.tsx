@@ -179,7 +179,7 @@ export function GroupChips({
   const groupMap = new Map(groups.map((g) => [g.id, g]));
 
   return (
-    <div className="inline-flex flex-wrap items-center gap-1">
+    <span className="inline-flex flex-wrap items-center gap-1">
       {groupIds.map((id) => {
         const group = groupMap.get(id);
         const color = normalizeHexColor(group?.color);
@@ -196,6 +196,6 @@ export function GroupChips({
           </span>
         );
       })}
-    </div>
+    </span>
   );
 }

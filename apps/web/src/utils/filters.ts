@@ -2,6 +2,7 @@ import type {
   CiState,
   Issue,
   OrbitDispatchAction,
+  OrbitSession,
   PullRequest,
   ReleaseRecord,
   ReleaseStatusType,
@@ -390,6 +391,72 @@ export function groupDependabotByRepo(prs: readonly PullRequest[]): DependabotRe
   return groups.sort((a, b) => {
     const hasGreenDiff = (b.greenPrs.length > 0 ? 1 : 0) - (a.greenPrs.length > 0 ? 1 : 0);
     if (hasGreenDiff !== 0) return hasGreenDiff;
+    const timeDiff =
+      parseTimestampOrZero(b.latestUpdatedAt) - parseTimestampOrZero(a.latestUpdatedAt);
+    if (timeDiff !== 0) return timeDiff;
+    return a.repoName.localeCompare(b.repoName);
+  });
+}
+
+export interface IssueRepoGroup {
+  repoName: string;
+  repoOwner: string;
+  repoIsPrivate: boolean;
+  repoGroups: string[];
+  orbitSession: OrbitSession | null;
+  localWorkspaceExists: boolean;
+  issues: Issue[];
+  unreadCount: number;
+  latestUpdatedAt: string;
+}
+
+export function groupIssuesByRepo(issues: readonly Issue[]): IssueRepoGroup[] {
+  const byRepo = new Map<string, Issue[]>();
+  for (const issue of issues) {
+    const bucket = byRepo.get(issue.repoName);
+    if (bucket) {
+      bucket.push(issue);
+    } else {
+      byRepo.set(issue.repoName, [issue]);
+    }
+  }
+
+  const groups: IssueRepoGroup[] = [];
+  for (const [repoName, repoIssues] of byRepo) {
+    const sortedIssues = [...repoIssues].sort((a, b) => {
+      const timeDiff = parseTimestampOrZero(b.updatedAt) - parseTimestampOrZero(a.updatedAt);
+      if (timeDiff !== 0) return timeDiff;
+      return b.number - a.number;
+    });
+
+    const first = sortedIssues[0]!;
+    let unreadCount = 0;
+    let latestUpdatedAt = first.updatedAt;
+    let latestTime = parseTimestampOrZero(first.updatedAt);
+
+    for (const issue of sortedIssues) {
+      if (issue.isUnread) unreadCount += 1;
+      const t = parseTimestampOrZero(issue.updatedAt);
+      if (t > latestTime) {
+        latestTime = t;
+        latestUpdatedAt = issue.updatedAt;
+      }
+    }
+
+    groups.push({
+      repoName,
+      repoOwner: first.repoOwner,
+      repoIsPrivate: first.repoIsPrivate,
+      repoGroups: first.repoGroups,
+      orbitSession: first.orbitSession,
+      localWorkspaceExists: first.localWorkspaceExists,
+      issues: sortedIssues,
+      unreadCount,
+      latestUpdatedAt,
+    });
+  }
+
+  return groups.sort((a, b) => {
     const timeDiff =
       parseTimestampOrZero(b.latestUpdatedAt) - parseTimestampOrZero(a.latestUpdatedAt);
     if (timeDiff !== 0) return timeDiff;
