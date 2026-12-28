@@ -309,7 +309,8 @@ describe("OrbitBridge", () => {
     expect(receivedFrames[2]).toBe("0\r");
 
     expect(result.cloned).toBe(false);
-    expect(result.orbitUrl).toBe("https://orbit.example.com");
+    expect(result.orbitUrl).toBe("https://orbit.example.com/?workspace=sample-web-app");
+    expect(bridge.buildOrbitPublicUrl("")).toBe("https://orbit.example.com");
     expect(result.dispatch.status).toBe("sent");
     expect(repo.listOrbitDispatches()).toHaveLength(1);
   });
@@ -409,6 +410,7 @@ describe("OrbitBridge", () => {
     const { bridge, repo } = setupBridge(
       {
         orbitApiUrl: `http://127.0.0.1:${address.port}`,
+        orbitPublicUrl: "https://orbit.example.com",
         workspaceDir,
       },
       { warmSettleMs: 10, enterDelayMs: 10, closeDelayMs: 10 },
@@ -432,6 +434,7 @@ describe("OrbitBridge", () => {
     expect(receivedFrames[1]).toBe("0Check automations");
     expect(receivedFrames[2]).toBe("0\r");
     expect(result.cloned).toBe(false);
+    expect(result.orbitUrl).toBe("https://orbit.example.com/?workspace=ha");
     expect(repo.listOrbitDispatches()[0]?.repoName).toBe("homeassistant-automations");
   });
 

@@ -75,6 +75,15 @@ When `ORBIT_API_URL` is set, ghOrbit polls `GET <ORBIT_API_URL>/api/sessions` ev
 
 The header sync status pill also displays a green (`orbitConnected: true`) or red (`orbitConnected: false`) dot.
 
+## Deep Links (Web UI & Android App)
+
+Orbit links across the header indicator, session badges, and dispatch modal target the resolved local workspace directly:
+
+- **Web UI**: Appends `?workspace=<id>` to `ORBIT_PUBLIC_URL` (for example, `https://orbit.example.com/?workspace=ha` when a GitHub repository maps to a differently named local directory).
+- **Android App**: On Android user agents, ghOrbit prefers the Orbit app deep link (`orbit://open?workspace=<id>`). On Android Chromium browsers when a validated fallback Web UI URL is available, it emits an `intent://open?workspace=<id>#Intent;scheme=orbit;package=com.johnan.orbit;S.browser_fallback_url=<encoded>;end` URL so the browser falls back to the Web UI if the native app is not installed.
+
+Workspace IDs are validated against path separators, traversal segments (`.`/`..`), control characters, and length limits (`<= 128`) before constructing links.
+
 ## Docker Networking Options
 
 ghOrbit intentionally runs as an **independent Compose stack** so updating or restarting ghOrbit never kills active [Orbit](https://johnan.github.io/orbit/) PTY sessions:

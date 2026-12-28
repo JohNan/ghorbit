@@ -420,11 +420,22 @@ export class OrbitBridge {
     return Array.from(this.sessions.values());
   }
 
-  public buildOrbitPublicUrl(_repoName: string): string | null {
+  public buildOrbitPublicUrl(workspaceName?: string): string | null {
     if (!this.config.orbitPublicUrl) {
       return null;
     }
-    return this.config.orbitPublicUrl.replace(/\/+$/, "");
+    const base = this.config.orbitPublicUrl.replace(/\/+$/, "");
+    const cleanWorkspace = workspaceName?.trim();
+    if (!cleanWorkspace) {
+      return base;
+    }
+    try {
+      const url = new URL(base);
+      url.searchParams.set("workspace", cleanWorkspace);
+      return url.toString();
+    } catch {
+      return base;
+    }
   }
 
   public workspaceExists(repoName: string): boolean {
@@ -749,7 +760,7 @@ export class OrbitBridge {
 
     resolveSafeWorkspacePath(this.config.workspaceDir, req.repo);
     const prompt = buildOrbitPrompt(req);
-    const orbitUrl = this.buildOrbitPublicUrl(req.repo);
+    let orbitUrl = this.buildOrbitPublicUrl(req.repo);
     let cloned = false;
 
     try {
@@ -763,6 +774,7 @@ export class OrbitBridge {
         workspaceName = req.repo;
         this.refreshWorkspaceIndex(true);
       }
+      orbitUrl = this.buildOrbitPublicUrl(workspaceName);
 
       await this.sendPromptToOrbit(workspaceName, prompt);
       const record = this.repo.recordOrbitDispatch({

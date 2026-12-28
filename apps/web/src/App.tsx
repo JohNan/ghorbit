@@ -33,7 +33,7 @@ import {
   filterPullRequests,
   filterRepos,
   formatRelativeTime,
-  getSafeLinkUrl,
+  getOrbitLaunchTarget,
   normalizeHexColor,
 } from "./utils/filters";
 import { type ActiveView, getPathForView, parseViewFromPathname } from "./utils/routing";
@@ -169,7 +169,7 @@ export function App() {
   const orbitEnabled = queue?.orbitEnabled ?? false;
   const orbitConnected = queue?.orbitConnected ?? false;
   const orbitPublicUrl = queue?.orbitPublicUrl ?? null;
-  const safeOrbitPublicUrl = getSafeLinkUrl(orbitPublicUrl);
+  const orbitHeaderLaunch = getOrbitLaunchTarget({ orbitPublicUrl });
   const syncStatus = queue?.syncStatus ?? null;
   const unreadTotal = queue?.counts.unreadTotal ?? 0;
 
@@ -220,11 +220,11 @@ export function App() {
                 {orbitEnabled && (
                   <>
                     <span className="text-slate-700">|</span>
-                    {safeOrbitPublicUrl ? (
+                    {orbitHeaderLaunch.href ? (
                       <a
-                        href={safeOrbitPublicUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
+                        href={orbitHeaderLaunch.href}
+                        target={orbitHeaderLaunch.isAndroid ? undefined : "_blank"}
+                        rel={orbitHeaderLaunch.isAndroid ? undefined : "noopener noreferrer"}
                         title="Open Orbit"
                         className="inline-flex items-center gap-1 transition hover:text-slate-200"
                       >
