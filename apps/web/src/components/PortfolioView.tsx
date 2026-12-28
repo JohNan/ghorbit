@@ -26,6 +26,7 @@ interface PortfolioViewProps {
   showMuted: boolean;
   onToggleShowMuted: () => void;
   orbitEnabled: boolean;
+  orbitPublicUrl?: string | null;
   onUpdateSettings: (repo: string, patch: RepoSettingsPatch) => Promise<unknown>;
   onSyncRepo: (repo: string) => Promise<unknown>;
   onOpenReleaseDrawer: (repo: RepoSummary, tab: ReleaseDrawerTab) => void;
@@ -38,6 +39,7 @@ export function PortfolioView({
   showMuted,
   onToggleShowMuted,
   orbitEnabled,
+  orbitPublicUrl,
   onUpdateSettings,
   onSyncRepo,
   onOpenReleaseDrawer,
@@ -179,7 +181,10 @@ export function PortfolioView({
                       </td>
                       {orbitEnabled && (
                         <td className="px-3 py-3">
-                          <OrbitSessionBadge session={repo.orbitSession} />
+                          <OrbitSessionBadge
+                            session={repo.orbitSession}
+                            orbitPublicUrl={orbitPublicUrl}
+                          />
                         </td>
                       )}
                       <td className="px-4 py-3">
@@ -295,7 +300,12 @@ export function PortfolioView({
 
                 <div className="flex flex-wrap items-center gap-2">
                   <GroupChips groupIds={repo.groups} groups={groups} />
-                  {orbitEnabled && <OrbitSessionBadge session={repo.orbitSession} />}
+                  {orbitEnabled && (
+                    <OrbitSessionBadge
+                      session={repo.orbitSession}
+                      orbitPublicUrl={orbitPublicUrl}
+                    />
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">

@@ -1,8 +1,8 @@
 # Orbit Integration
 
-`ghorbit` integrates optionally with **[Orbit](https://johnan.github.io/orbit/)** (`agy-web-ui`) so you can jump from any GitHub pull request, merge conflict, Dependabot update, or issue directly into a persistent AI agent terminal session (`agy`).
+ghOrbit integrates optionally with **[Orbit](https://johnan.github.io/orbit/)** ([`agy-web-ui`](https://github.com/JohNan/orbit)) so you can jump from any GitHub pull request, merge conflict, Dependabot update, or issue directly into a persistent AI agent terminal session (`agy`).
 
-Leave `ORBIT_API_URL` empty to disable Orbit integration completely.
+Leave `ORBIT_API_URL` empty to disable [Orbit](https://johnan.github.io/orbit/) integration completely.
 
 ![Orbit agent dispatch flow](/diagrams/orbit-dispatch-flow.svg)
 
@@ -16,7 +16,7 @@ Leave `ORBIT_API_URL` empty to disable Orbit integration completely.
 | `resolve_conflicts` | Instructs `agy` to fetch base/head branches, resolve merge conflicts cleanly, run lint/typecheck/tests, and push | **Resolve Conflicts** button when `mergeable === "CONFLICTING"` |
 | `dependabot_pr` | `/dependabot N` | Dependabot PR dispatch |
 | `fix_issue` | Investigates issue `#N` with title/URL, asks for a minimal plan, fix, and test verification | Issue action button |
-| `custom` | User-supplied prompt text (required) | Portfolio Orbit button or edited prompt in the dispatch modal |
+| `custom` | User-supplied prompt text (required) | Portfolio [Orbit](https://johnan.github.io/orbit/) button or edited prompt in the dispatch modal |
 
 You can always customize the prompt text in the **Orbit Dispatch Modal** before sending. Every dispatch (whether `sent` or `failed`) is logged in SQLite (`orbit_dispatches`) and queryable via `GET /api/orbit/dispatches`.
 
@@ -31,7 +31,7 @@ This allows local workspace folders whose names differ from their GitHub reposit
 
 ## Ephemeral `GH_TOKEN` Auto-Cloning
 
-If no matching directory exists in `WORKSPACE_DIR` during dispatch, `ghorbit` clones the repository automatically before sending the prompt:
+If no matching directory exists in `WORKSPACE_DIR` during dispatch, ghOrbit clones the repository automatically before sending the prompt:
 
 - Spawns `git clone -- https://github.com/<owner>/<repo>.git <targetDir>` via `execFile` with `shell: false` and a 120-second timeout.
 - Injects authentication **ephemerally via environment variables**:
@@ -44,12 +44,12 @@ If no matching directory exists in `WORKSPACE_DIR` during dispatch, `ghorbit` cl
 - Scrubs `GH_TOKEN`, `ORBIT_AUTH_TOKEN`, `GHORBIT_AUTH_TOKEN`, and basic/bearer headers via `redactSecrets()` before returning or recording any error message.
 
 ::: note UID/GID Alignment
-Inside Docker, `ghorbit` runs as `1000:1000` (`node`). Ensure the host `WORKSPACE_DIR` mounted at `/workspace` is writable by UID/GID `1000:1000` so auto-cloning succeeds and matches Orbit's filesystem permissions.
+Inside Docker, ghOrbit runs as `1000:1000` (`node`). Ensure the host `WORKSPACE_DIR` mounted at `/workspace` is writable by UID/GID `1000:1000` so auto-cloning succeeds and matches [Orbit](https://johnan.github.io/orbit/)'s filesystem permissions.
 :::
 
 ## WebSocket TTY Protocol Framing
 
-Once the workspace is ready, `OrbitBridge.sendPromptToOrbit()` connects to Orbit's WebSocket endpoint using the `"tty"` subprotocol (with `Authorization: Bearer` header if `ORBIT_AUTH_TOKEN` is set):
+Once the workspace is ready, `OrbitBridge.sendPromptToOrbit()` connects to [Orbit](https://johnan.github.io/orbit/)'s WebSocket endpoint using the `"tty"` subprotocol (with `Authorization: Bearer` header if `ORBIT_AUTH_TOKEN` is set):
 
 ```text
 ws(s)://<orbitApiUrl>/ws?arg=<workspaceName>&arg=agy&sync=1
@@ -67,7 +67,7 @@ Handshake and prompt delivery sequence:
 
 ## Live Orbit Session Indicators
 
-When `ORBIT_API_URL` is set, `ghorbit` polls `GET <ORBIT_API_URL>/api/sessions` every `ORBIT_POLL_INTERVAL_MS` (default `15000` ms, minimum `5000` ms, `3000` ms timeout). Live sessions appear as status badges across the Action Queue and Portfolio views:
+When `ORBIT_API_URL` is set, ghOrbit polls `GET <ORBIT_API_URL>/api/sessions` every `ORBIT_POLL_INTERVAL_MS` (default `15000` ms, minimum `5000` ms, `3000` ms timeout). Live sessions appear as status badges across the Action Queue and Portfolio views:
 
 - **Orbit waiting** (amber) — `waitingConfirmation` is `true` (agent paused for user input/approval).
 - **`agentState` / Orbit live** (emerald, pulsing icon) — Session is actively running.
@@ -77,7 +77,7 @@ The header sync status pill also displays a green (`orbitConnected: true`) or re
 
 ## Docker Networking Options
 
-`ghorbit` intentionally runs as an **independent Compose stack** so updating or restarting `ghorbit` never kills active Orbit PTY sessions:
+ghOrbit intentionally runs as an **independent Compose stack** so updating or restarting ghOrbit never kills active [Orbit](https://johnan.github.io/orbit/) PTY sessions:
 
 - **Option A (Recommended)**: Shared external Docker network `orbit-net` (`ORBIT_API_URL=http://backend:7681`).
 - **Option B**: Host gateway (`ORBIT_API_URL=http://host.docker.internal:7681`).

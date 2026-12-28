@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 380" width="100%" role="img" aria-labelledby="rl-title rl-desc" fill="none">
-  <title id="rl-title">ghorbit Release Tracking State Machine</title>
+  <title id="rl-title">ghOrbit Release Tracking State Machine</title>
   <desc id="rl-desc">State machine diagram showing release transitions from no_releases or up_to_date through unreleased_commits, draft_prerelease, draft_stable, and prerelease_pending_stable, plus the Release Drawer and dynamic workflow_dispatch input parser.</desc>
   <defs>
     <radialGradient id="rl-glow-a" cx="18%" cy="22%" r="55%">

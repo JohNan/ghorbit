@@ -12,15 +12,15 @@ All values are validated at startup via Zod in `apps/server/src/config.ts`.
 | `GH_OWNER` | No | *(auto)* | Target GitHub user or org login. Auto-detected from `GH_TOKEN` if unset. |
 | `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` in Compose (or server listen port locally). |
 | `GHORBIT_HOST` | No | `0.0.0.0` | Listen address inside server/container. Pinned to `0.0.0.0` in Compose. |
-| `GHORBIT_DATA_DIR` | No | `./data` | Directory holding `ghorbit.db`. Pinned to `/data` inside Docker. |
-| `WORKSPACE_DIR` | No | `/workspace` (`~/projects` in `.env.example`) | Shared workspace root for Orbit session matching and auto-cloning. Pinned to `/workspace` inside Docker. |
+| `GHORBIT_DATA_DIR` | No | `./data` | Directory holding `ghorbit.sqlite`. Pinned to `/data` inside Docker. |
+| `WORKSPACE_DIR` | No | `/workspace` (`~/projects` in `.env.example`) | Shared workspace root for [Orbit](https://johnan.github.io/orbit/) session matching and auto-cloning. Pinned to `/workspace` inside Docker. |
 | `SYNC_INTERVAL_MS` | No | `180000` | Background GitHub sync interval in ms. Schema minimum: `30000` (`60000`+ recommended). |
 | `GHORBIT_AUTH_TOKEN` | No | *(empty)* | Optional bearer token required on `/api/*` (except `/api/health` and `OPTIONS`). |
 | `GHORBIT_CORS_ORIGIN` | No | *(empty)* | Comma-separated allowed CORS origins (`http://` or `https://`). Empty = same-origin only; `*` is ignored. |
-| `ORBIT_API_URL` | No | *(empty)* | Internal Orbit API URL reachable from `ghorbit` (e.g., `http://backend:7681`). Empty disables Orbit integration. |
-| `ORBIT_PUBLIC_URL` | No | *(empty)* | Browser-reachable HTTPS Orbit URL for "Open in Orbit" deep links. |
-| `ORBIT_AUTH_TOKEN` | No | *(empty)* | Bearer token sent to Orbit REST and WebSocket endpoints if Orbit enforces auth. |
-| `ORBIT_POLL_INTERVAL_MS` | No | `15000` | Interval in ms for polling Orbit `/api/sessions`. Schema minimum: `5000`. |
+| `ORBIT_API_URL` | No | *(empty)* | Internal [Orbit](https://johnan.github.io/orbit/) API URL reachable from ghOrbit (e.g., `http://backend:7681`). Empty disables [Orbit](https://johnan.github.io/orbit/) integration. |
+| `ORBIT_PUBLIC_URL` | No | *(empty)* | Browser-reachable HTTPS [Orbit](https://johnan.github.io/orbit/) URL for "Open in Orbit" deep links. |
+| `ORBIT_AUTH_TOKEN` | No | *(empty)* | Bearer token sent to [Orbit](https://johnan.github.io/orbit/) REST and WebSocket endpoints if [Orbit](https://johnan.github.io/orbit/) enforces auth. |
+| `ORBIT_POLL_INTERVAL_MS` | No | `15000` | Interval in ms for polling [Orbit](https://johnan.github.io/orbit/) `/api/sessions`. Schema minimum: `5000`. |
 | `STATIC_DIR` | No | *(empty)* | Built web SPA directory served by Hono. Set to `/app/public` in `Dockerfile`. |
 
 ::: tip Compose Path Pinning
@@ -65,9 +65,9 @@ When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/he
 
 | Method | Path | Query / Body | Description |
 | ------ | ---- | ------------ | ----------- |
-| `GET` | `/api/queue` | `groupId`, `visibility` (`all`/`public`/`private`), `search`, `includeSnoozed` (`true`/`false`) | Returns the 5 Action Queue buckets, groups, counts, sync status, and Orbit connectivity. |
-| `GET` | `/api/repos` | `groupId`, `visibility`, `search`, `includeMuted` (`true`/`false`) | Lists portfolio repositories with Orbit session and release summaries. |
-| `GET` | `/api/repos/:repo` | — | Returns full detail for one repository (`repo`, `pullRequests`, `issues`, `releases`, Orbit state). |
+| `GET` | `/api/queue` | `groupId`, `visibility` (`all`/`public`/`private`), `search`, `includeSnoozed` (`true`/`false`) | Returns the 5 Action Queue buckets, groups, counts, sync status, and [Orbit](https://johnan.github.io/orbit/) connectivity. |
+| `GET` | `/api/repos` | `groupId`, `visibility`, `search`, `includeMuted` (`true`/`false`) | Lists portfolio repositories with [Orbit](https://johnan.github.io/orbit/) session and release summaries. |
+| `GET` | `/api/repos/:repo` | — | Returns full detail for one repository (`repo`, `pullRequests`, `issues`, `releases`, [Orbit](https://johnan.github.io/orbit/) state). |
 | `PATCH` | `/api/repos/:repo/settings` | `{ muted?, pinned?, groupIds? }` | Updates mute/pin flags or manual group assignments (max 20 group IDs). |
 | `GET` | `/api/groups` | — | Lists all custom groups with repo counts. |
 | `POST` | `/api/groups` | `{ id, name, color?, sortOrder? }` | Creates a group (`id` matches `^[a-z0-9][a-z0-9_-]{0,47}$`, hex color default `#6366f1`). Returns `201`. |
@@ -109,8 +109,8 @@ When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/he
 | Method | Path | Query / Body | Description |
 | ------ | ---- | ------------ | ----------- |
 | `GET` | `/api/orbit/sessions` | — | Returns `{ orbitEnabled, orbitConnected, sessions }`. |
-| `GET` | `/api/orbit/dispatches` | `limit` (default `30`) | Lists recent Orbit dispatch audit records. |
-| `POST` | `/api/orbit/dispatch` | `{ repo, action, targetType?, targetNumber?, targetTitle?, targetUrl?, headRefName?, baseRefName?, prompt? }` | Auto-clones if missing and sends prompt over Orbit WebSocket TTY framing. Returns `503` if `ORBIT_API_URL` is unset. |
+| `GET` | `/api/orbit/dispatches` | `limit` (default `30`) | Lists recent [Orbit](https://johnan.github.io/orbit/) dispatch audit records. |
+| `POST` | `/api/orbit/dispatch` | `{ repo, action, targetType?, targetNumber?, targetTitle?, targetUrl?, headRefName?, baseRefName?, prompt? }` | Auto-clones if missing and sends prompt over [Orbit](https://johnan.github.io/orbit/) WebSocket TTY framing. Returns `503` if `ORBIT_API_URL` is unset. |
 
 ### Triage State (Snooze & Unread)
 

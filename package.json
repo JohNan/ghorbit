@@ -2,10 +2,17 @@
   "name": "ghorbit",
   "private": true,
   "version": "0.1.0",
+  "license": "Apache-2.0",
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "engines": {
     "node": ">=24.0.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "workbox-build>glob": "^14.0.6",
+      "minimatch@<11.0.8": "^11.0.8"
+    }
   },
   "scripts": {
     "dev": "pnpm --filter @ghorbit/shared build && pnpm --parallel --filter @ghorbit/server --filter @ghorbit/web dev",

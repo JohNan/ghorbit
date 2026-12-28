@@ -1,8 +1,9 @@
 {
   "name": "ghorbit-docs",
   "version": "1.0.0",
+  "license": "Apache-2.0",
   "private": true,
-  "description": "Documentation and showcase website for ghorbit — Self-Hosted GitHub Operations Command Center",
+  "description": "Documentation and showcase website for ghOrbit — Self-Hosted GitHub Operations Command Center",
   "type": "module",
   "packageManager": "pnpm@10.30.3",
   "scripts": {
