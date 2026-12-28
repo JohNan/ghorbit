@@ -187,7 +187,7 @@ export function App() {
         <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-4 py-3">
           <div className="flex min-w-0 items-center gap-3">
             <div className="flex items-center gap-2">
-              <img src="/icon.svg" alt="" className="h-7 w-7 shrink-0 rounded-md" />
+              <img src="/icon.svg?v=2" alt="" className="h-7 w-7 shrink-0 rounded-md" />
               <span className="text-base font-bold tracking-tight text-slate-100">ghOrbit</span>
             </div>
 
