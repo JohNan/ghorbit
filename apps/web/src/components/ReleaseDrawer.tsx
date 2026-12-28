@@ -22,6 +22,7 @@ import {
 import { apiClient } from "../api/client";
 import { formatRelativeTime, getSafeLinkUrl } from "../utils/filters";
 import { ReleaseStatusBadge } from "./Badges";
+import { GitHubTitleLink } from "./GitHubLink";
 import { SafeMarkdown } from "./SafeMarkdown";
 
 export type ReleaseDrawerTab = "editor" | "workflow";
@@ -726,40 +727,34 @@ export function ReleaseDrawer({
                   </p>
                 ) : (
                   <ul className="space-y-1.5">
-                    {runs.map((run) => {
-                      const safeRunUrl = getSafeLinkUrl(run.url);
-                      return (
-                        <li
-                          key={run.id}
-                          className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs"
-                        >
-                          <div className="flex min-w-0 items-center gap-2">
-                            {getRunIcon(run.status, run.conclusion)}
-                            <span className="truncate font-medium text-slate-200">{run.name}</span>
-                            {run.headBranch && (
-                              <span className="gho-mono rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
-                                {run.headBranch}
-                              </span>
-                            )}
-                          </div>
-                          <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-400">
-                            <span>{run.conclusion ?? run.status}</span>
-                            <span>{formatRelativeTime(run.createdAt)}</span>
-                            {safeRunUrl && (
-                              <a
-                                href={safeRunUrl}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-slate-400 hover:text-indigo-300"
-                                aria-label="Open run on GitHub"
-                              >
-                                <ExternalLink className="h-3.5 w-3.5" />
-                              </a>
-                            )}
-                          </div>
-                        </li>
-                      );
-                    })}
+                    {runs.map((run) => (
+                      <li
+                        key={run.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border border-slate-800 bg-slate-900/50 px-3 py-2 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          {getRunIcon(run.status, run.conclusion)}
+                          <GitHubTitleLink
+                            href={run.url}
+                            className="font-medium"
+                            colorClassName="text-slate-200"
+                            truncate
+                            iconClassName="h-3 w-3"
+                          >
+                            {run.name}
+                          </GitHubTitleLink>
+                          {run.headBranch && (
+                            <span className="gho-mono rounded bg-slate-800 px-1.5 py-0.5 text-[10px] text-slate-400">
+                              {run.headBranch}
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex shrink-0 items-center gap-2 text-[11px] text-slate-400">
+                          <span>{run.conclusion ?? run.status}</span>
+                          <span>{formatRelativeTime(run.createdAt)}</span>
+                        </div>
+                      </li>
+                    ))}
                   </ul>
                 )}
               </div>

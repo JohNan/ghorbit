@@ -1,5 +1,13 @@
-import { type FormEvent, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
-import type { RepoSummary } from "@ghorbit/shared";
+import {
+  type FormEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { type RepoSummary } from "@ghorbit/shared";
 import {
   AlertTriangle,
   CheckCheck,
@@ -9,6 +17,7 @@ import {
   ListTodo,
   RefreshCw,
   Search,
+  Tag,
   X,
 } from "lucide-react";
 import { ActionQueueView } from "./components/ActionQueueView";
@@ -17,6 +26,7 @@ import { GroupManagerModal } from "./components/GroupManagerModal";
 import { OrbitDispatchModal, type OrbitDispatchTarget } from "./components/OrbitDispatchModal";
 import { PortfolioView } from "./components/PortfolioView";
 import { ReleaseDrawer, type ReleaseDrawerTab } from "./components/ReleaseDrawer";
+import { ReleasesView } from "./components/ReleasesView";
 import { useDashboard } from "./hooks/useDashboard";
 import {
   type VisibilityFilter,
@@ -26,8 +36,7 @@ import {
   formatRelativeTime,
   normalizeHexColor,
 } from "./utils/filters";
-
-type ActiveView = "queue" | "portfolio" | "groups";
+import { type ActiveView, getPathForView, parseViewFromPathname } from "./utils/routing";
 
 export function App() {
   const {
@@ -49,7 +58,9 @@ export function App() {
     actions,
   } = useDashboard();
 
-  const [view, setView] = useState<ActiveView>("queue");
+  const [view, setView] = useState<ActiveView>(() =>
+    typeof window !== "undefined" ? parseViewFromPathname(window.location.pathname) : "queue",
+  );
   const [commentTarget, setCommentTarget] = useState<CommentModalTarget | null>(null);
   const [orbitTarget, setOrbitTarget] = useState<OrbitDispatchTarget | null>(null);
   const [releaseTarget, setReleaseTarget] = useState<{
@@ -58,6 +69,24 @@ export function App() {
   } | null>(null);
   const [tokenInput, setTokenInput] = useState("");
   const searchRef = useRef<HTMLInputElement>(null);
+
+  const navigateView = useCallback((next: ActiveView) => {
+    setView(next);
+    if (typeof window !== "undefined") {
+      const nextPath = getPathForView(next);
+      if (window.location.pathname !== nextPath) {
+        window.history.pushState(null, "", nextPath);
+      }
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      setView(parseViewFromPathname(window.location.pathname));
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -188,20 +217,30 @@ export function App() {
           {/* Desktop View Switcher */}
           <nav className="hidden items-center rounded-lg border border-slate-800 bg-[#111827] p-0.5 md:flex">
             <NavTab
+              href="/"
               active={view === "queue"}
-              onClick={() => setView("queue")}
+              onClick={() => navigateView("queue")}
               icon={<ListTodo className="h-3.5 w-3.5" />}
               label="Action Queue"
             />
             <NavTab
+              href="/releases"
+              active={view === "releases"}
+              onClick={() => navigateView("releases")}
+              icon={<Tag className="h-3.5 w-3.5" />}
+              label="Releases"
+            />
+            <NavTab
+              href="/portfolio"
               active={view === "portfolio"}
-              onClick={() => setView("portfolio")}
+              onClick={() => navigateView("portfolio")}
               icon={<LayoutGrid className="h-3.5 w-3.5" />}
               label="Repo Portfolio"
             />
             <NavTab
+              href="/groups"
               active={view === "groups"}
-              onClick={() => setView("groups")}
+              onClick={() => navigateView("groups")}
               icon={<FolderGit2 className="h-3.5 w-3.5" />}
               label="Groups"
             />
@@ -276,7 +315,7 @@ export function App() {
                   type="text"
                   value={filters.search}
                   onChange={(e) => setFilters((prev) => ({ ...prev, search: e.target.value }))}
-                  placeholder="Search repos, PRs, issues, labels... (press /)"
+                  placeholder="Search repos, PRs, issues, releases, labels... (press /)"
                   className="w-full rounded-lg border border-slate-700 bg-[#0b0f17] py-1.5 pl-8 pr-7 text-xs text-slate-100 placeholder-slate-500 focus:border-indigo-500 focus:outline-none focus:ring-1 focus:ring-indigo-500"
                 />
                 {filters.search && (
@@ -400,6 +439,7 @@ export function App() {
             dependabotPrs={filteredDependabot}
             groups={groups}
             orbitEnabled={orbitEnabled}
+            searchQuery={filters.search}
             onMergePr={actions.mergePr}
             onBulkMergeDependabot={(items) => actions.bulkMergeDependabot({ items })}
             onUpdateBranch={actions.updatePrBranch}
@@ -411,6 +451,15 @@ export function App() {
             onUnsnooze={actions.unsnooze}
             onOpenCommentModal={setCommentTarget}
             onOpenOrbitModal={setOrbitTarget}
+            onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
+          />
+        ) : view === "releases" ? (
+          <ReleasesView
+            repos={filteredPortfolio}
+            groups={groups}
+            showMuted={showMuted}
+            onToggleShowMuted={() => setShowMuted((prev) => !prev)}
+            onSyncRepo={actions.syncRepo}
             onOpenReleaseDrawer={(repo, tab) => setReleaseTarget({ repo, tab })}
           />
         ) : view === "portfolio" ? (
@@ -436,22 +485,32 @@ export function App() {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-3 border-t border-slate-800 bg-[#0b0f17]/95 backdrop-blur md:hidden">
+      <nav className="fixed inset-x-0 bottom-0 z-30 grid grid-cols-4 border-t border-slate-800 bg-[#0b0f17]/95 backdrop-blur md:hidden">
         <MobileNavButton
+          href="/"
           active={view === "queue"}
-          onClick={() => setView("queue")}
+          onClick={() => navigateView("queue")}
           icon={<ListTodo className="h-4 w-4" />}
           label="Queue"
         />
         <MobileNavButton
+          href="/releases"
+          active={view === "releases"}
+          onClick={() => navigateView("releases")}
+          icon={<Tag className="h-4 w-4" />}
+          label="Releases"
+        />
+        <MobileNavButton
+          href="/portfolio"
           active={view === "portfolio"}
-          onClick={() => setView("portfolio")}
+          onClick={() => navigateView("portfolio")}
           icon={<LayoutGrid className="h-4 w-4" />}
           label="Repos"
         />
         <MobileNavButton
+          href="/groups"
           active={view === "groups"}
-          onClick={() => setView("groups")}
+          onClick={() => navigateView("groups")}
           icon={<FolderGit2 className="h-4 w-4" />}
           label="Groups"
         />
@@ -554,20 +613,29 @@ export function App() {
 }
 
 function NavTab({
+  href,
   active,
   onClick,
   icon,
   label,
 }: {
+  href: string;
   active: boolean;
   onClick: () => void;
   icon: ReactNode;
   label: string;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <a
+      href={href}
+      aria-current={active ? "page" : undefined}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+        event.preventDefault();
+        onClick();
+      }}
       className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition ${
         active
           ? "bg-slate-800 text-white shadow-xs"
@@ -576,32 +644,41 @@ function NavTab({
     >
       {icon}
       <span>{label}</span>
-    </button>
+    </a>
   );
 }
 
 function MobileNavButton({
+  href,
   active,
   onClick,
   icon,
   label,
 }: {
+  href: string;
   active: boolean;
   onClick: () => void;
   icon: ReactNode;
   label: string;
 }) {
   return (
-    <button
-      type="button"
-      onClick={onClick}
+    <a
+      href={href}
+      aria-current={active ? "page" : undefined}
+      onClick={(event) => {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+          return;
+        }
+        event.preventDefault();
+        onClick();
+      }}
       className={`flex flex-col items-center justify-center gap-0.5 py-2 text-[11px] font-medium transition ${
         active ? "text-indigo-300" : "text-slate-400"
       }`}
     >
       {icon}
       <span>{label}</span>
-    </button>
+    </a>
   );
 }
 

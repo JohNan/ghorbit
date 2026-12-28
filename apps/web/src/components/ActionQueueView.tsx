@@ -1,4 +1,4 @@
-import { type ReactNode, useState } from "react";
+import { type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   type BulkMergeResultItem,
   type Issue,
@@ -18,7 +18,6 @@ import {
   ChevronDown,
   ChevronRight,
   CircleDot,
-  ExternalLink,
   GitBranch,
   GitMerge,
   GitPullRequest,
@@ -32,9 +31,11 @@ import {
   XCircle,
 } from "lucide-react";
 import {
+  type DependabotRepoGroup,
   countGreenDependabot,
   formatRelativeTime,
   getSafeLinkUrl,
+  groupDependabotByRepo,
   isDependabotGreen,
 } from "../utils/filters";
 import {
@@ -46,6 +47,7 @@ import {
   VisibilityBadge,
 } from "./Badges";
 import type { CommentModalTarget } from "./CommentModal";
+import { GitHubTitleLink } from "./GitHubLink";
 import type { OrbitDispatchTarget } from "./OrbitDispatchModal";
 import type { ReleaseDrawerTab } from "./ReleaseDrawer";
 import { SafeMarkdown } from "./SafeMarkdown";
@@ -61,6 +63,7 @@ interface ActionQueueViewProps {
   dependabotPrs: PullRequest[];
   groups: RepoGroup[];
   orbitEnabled: boolean;
+  searchQuery?: string;
   onMergePr: (repo: string, number: number, method: MergeMethod) => Promise<unknown>;
   onBulkMergeDependabot: (
     items: Array<{ repo: string; number: number; method?: MergeMethod }>,
@@ -100,6 +103,7 @@ export function ActionQueueView({
   dependabotPrs,
   groups,
   orbitEnabled,
+  searchQuery = "",
   onMergePr,
   onBulkMergeDependabot,
   onUpdateBranch,
@@ -125,7 +129,41 @@ export function ActionQueueView({
   const [expandedCommits, setExpandedCommits] = useState<Record<string, boolean>>({});
   const [expandedIssueBodies, setExpandedIssueBodies] = useState<Record<string, boolean>>({});
   const [bulkMerging, setBulkMerging] = useState(false);
+  const [mergingRepo, setMergingRepo] = useState<string | null>(null);
   const [bulkResults, setBulkResults] = useState<BulkMergeResultItem[] | null>(null);
+  const [expandedDependabotRepos, setExpandedDependabotRepos] = useState<Record<string, boolean>>({});
+
+  const dependabotRepoGroups = useMemo(
+    () => groupDependabotByRepo(dependabotPrs),
+    [dependabotPrs],
+  );
+  const hasSearch = searchQuery.trim().length > 0;
+  const prevHasSearchRef = useRef(hasSearch);
+
+  useEffect(() => {
+    if (prevHasSearchRef.current && !hasSearch) {
+      setExpandedDependabotRepos({});
+    }
+    prevHasSearchRef.current = hasSearch;
+  }, [hasSearch]);
+
+  const isRepoExpanded = (repoName: string) => expandedDependabotRepos[repoName] ?? hasSearch;
+  const allDependabotReposExpanded =
+    dependabotRepoGroups.length > 0 &&
+    dependabotRepoGroups.every((g) => isRepoExpanded(g.repoName));
+
+  const handleToggleAllDependabotRepos = () => {
+    const nextOpen = !allDependabotReposExpanded;
+    const next: Record<string, boolean> = {};
+    for (const g of dependabotRepoGroups) {
+      next[g.repoName] = nextOpen;
+    }
+    setExpandedDependabotRepos(next);
+  };
+
+  const handleExpandDependabotRepo = useCallback((repoName: string) => {
+    setExpandedDependabotRepos((prev) => (prev[repoName] ? prev : { ...prev, [repoName]: true }));
+  }, []);
 
   const greenDependabot = dependabotPrs.filter(isDependabotGreen);
   const greenDependabotCount = countGreenDependabot(dependabotPrs);
@@ -164,7 +202,7 @@ export function ActionQueueView({
   };
 
   const handleBulkMerge = async () => {
-    if (greenDependabot.length === 0 || bulkMerging) return;
+    if (greenDependabot.length === 0 || bulkMerging || mergingRepo !== null) return;
     setBulkMerging(true);
     setBulkResults(null);
     try {
@@ -178,6 +216,24 @@ export function ActionQueueView({
       setBulkResults(results);
     } finally {
       setBulkMerging(false);
+    }
+  };
+
+  const handleMergeRepoGreen = async (group: DependabotRepoGroup) => {
+    if (group.greenPrs.length === 0 || bulkMerging || mergingRepo !== null) return;
+    setMergingRepo(group.repoName);
+    setBulkResults(null);
+    try {
+      const results = await onBulkMergeDependabot(
+        group.greenPrs.map((pr) => ({
+          repo: pr.repoName,
+          number: pr.number,
+          method: getSelectedMethod(pr),
+        })),
+      );
+      setBulkResults(results);
+    } finally {
+      setMergingRepo(null);
     }
   };
 
@@ -237,7 +293,6 @@ export function ActionQueueView({
           const key = buildPrTargetKey(pr.repoName, pr.number);
           const method = getSelectedMethod(pr);
           const isBusy = Boolean(busyKeys[key]);
-          const safeUrl = getSafeLinkUrl(pr.url);
 
           return (
             <div
@@ -263,7 +318,11 @@ export function ActionQueueView({
                   {orbitEnabled && <OrbitSessionBadge session={pr.orbitSession} />}
                   <GroupChips groupIds={pr.repoGroups} groups={groups} />
                 </div>
-                <div className="text-sm font-medium text-slate-100">{pr.title}</div>
+                <div>
+                  <GitHubTitleLink href={pr.url} className="text-sm font-medium">
+                    {pr.title}
+                  </GitHubTitleLink>
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                   <span>@{pr.author}</span>
                   <span className="gho-mono text-slate-500">
@@ -338,8 +397,6 @@ export function ActionQueueView({
                   onSnooze={(opts) => onSnooze("pr", key, opts)}
                   onUnsnooze={() => onUnsnooze("pr", key)}
                 />
-
-                {safeUrl && <ExternalIconLink href={safeUrl} label={`Open PR #${pr.number} on GitHub`} />}
               </div>
             </div>
           );
@@ -360,7 +417,6 @@ export function ActionQueueView({
           const key = buildPrTargetKey(pr.repoName, pr.number);
           const isBusy = Boolean(busyKeys[key]);
           const isFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
-          const safeUrl = getSafeLinkUrl(pr.url);
 
           return (
             <div
@@ -393,7 +449,11 @@ export function ActionQueueView({
                   {orbitEnabled && <OrbitSessionBadge session={pr.orbitSession} />}
                   <GroupChips groupIds={pr.repoGroups} groups={groups} />
                 </div>
-                <div className="text-sm font-medium text-slate-100">{pr.title}</div>
+                <div>
+                  <GitHubTitleLink href={pr.url} className="text-sm font-medium">
+                    {pr.title}
+                  </GitHubTitleLink>
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                   <span>@{pr.author}</span>
                   <span className="gho-mono text-slate-500">
@@ -476,7 +536,6 @@ export function ActionQueueView({
                   onSnooze={(opts) => onSnooze("pr", key, opts)}
                   onUnsnooze={() => onUnsnooze("pr", key)}
                 />
-                {safeUrl && <ExternalIconLink href={safeUrl} label={`Open PR #${pr.number} on GitHub`} />}
               </div>
             </div>
           );
@@ -496,7 +555,7 @@ export function ActionQueueView({
         {readyToRelease.map((repo) => {
           const targetKey = buildReleaseTargetKey(repo.name);
           const isExpanded = Boolean(expandedCommits[repo.name]);
-          const safeUrl = getSafeLinkUrl(repo.url);
+          const releaseUrl = repo.latestRelease ? getSafeLinkUrl(repo.latestRelease.url) : "";
           const primaryActionLabel =
             repo.releaseStatus === "draft_stable" || repo.releaseStatus === "draft_prerelease"
               ? "Edit / Publish Draft"
@@ -515,19 +574,33 @@ export function ActionQueueView({
                     {repo.isUnread && (
                       <span className="h-2 w-2 rounded-full bg-indigo-400" title="Updated since last seen" />
                     )}
-                    <span className="gho-mono text-xs font-semibold text-indigo-300">
+                    <GitHubTitleLink
+                      href={repo.url}
+                      className="gho-mono text-sm font-semibold"
+                      colorClassName="text-indigo-300"
+                    >
                       {repo.name}
-                    </span>
+                    </GitHubTitleLink>
                     <VisibilityBadge isPrivate={repo.isPrivate} />
                     <ReleaseStatusBadge
                       status={repo.releaseStatus}
                       unreleasedCount={repo.unreleasedCommitCount}
                     />
-                    {repo.latestRelease && (
-                      <span className="gho-mono rounded border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-300">
-                        {repo.latestRelease.tagName}
-                      </span>
-                    )}
+                    {repo.latestRelease &&
+                      (releaseUrl ? (
+                        <a
+                          href={releaseUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="gho-mono rounded border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-300 hover:border-indigo-500/50 hover:text-indigo-200"
+                        >
+                          {repo.latestRelease.tagName}
+                        </a>
+                      ) : (
+                        <span className="gho-mono rounded border border-slate-700 bg-slate-800/70 px-1.5 py-0.5 text-[10px] text-slate-300">
+                          {repo.latestRelease.tagName}
+                        </span>
+                      ))}
                     {orbitEnabled && <OrbitSessionBadge session={repo.orbitSession} />}
                     <GroupChips groupIds={repo.groups} groups={groups} />
                   </div>
@@ -594,8 +667,6 @@ export function ActionQueueView({
                     onSnooze={(opts) => onSnooze("release", targetKey, opts)}
                     onUnsnooze={() => onUnsnooze("release", targetKey)}
                   />
-
-                  {safeUrl && <ExternalIconLink href={safeUrl} label={`Open ${repo.name} on GitHub`} />}
                 </div>
               </div>
 
@@ -657,7 +728,6 @@ export function ActionQueueView({
           const key = buildIssueTargetKey(issue.repoName, issue.number);
           const isBusy = Boolean(busyKeys[key]);
           const isExpanded = Boolean(expandedIssueBodies[key]);
-          const safeUrl = getSafeLinkUrl(issue.url);
 
           return (
             <div
@@ -693,7 +763,11 @@ export function ActionQueueView({
                       </span>
                     ))}
                   </div>
-                  <div className="text-sm font-medium text-slate-100">{issue.title}</div>
+                  <div>
+                    <GitHubTitleLink href={issue.url} className="text-sm font-medium">
+                      {issue.title}
+                    </GitHubTitleLink>
+                  </div>
                   <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                     <span>@{issue.author}</span>
                     <span>
@@ -778,9 +852,6 @@ export function ActionQueueView({
                     onSnooze={(opts) => onSnooze("issue", key, opts)}
                     onUnsnooze={() => onUnsnooze("issue", key)}
                   />
-                  {safeUrl && (
-                    <ExternalIconLink href={safeUrl} label={`Open Issue #${issue.number} on GitHub`} />
-                  )}
                 </div>
               </div>
 
@@ -804,20 +875,34 @@ export function ActionQueueView({
         onToggle={() => setExpandedSections((p) => ({ ...p, dependabot: !p.dependabot }))}
         emptyMessage="No open bot or Dependabot pull requests."
         headerAction={
-          greenDependabotCount > 0 ? (
-            <button
-              type="button"
-              disabled={bulkMerging}
-              onClick={() => void handleBulkMerge()}
-              className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
-            >
-              <GitPullRequest className="h-3.5 w-3.5" />
-              <span>
-                {bulkMerging
-                  ? `Merging ${greenDependabotCount}...`
-                  : `Merge All Green (${greenDependabotCount})`}
-              </span>
-            </button>
+          dependabotRepoGroups.length > 0 || greenDependabotCount > 0 ? (
+            <div className="flex flex-wrap items-center gap-1.5">
+              {dependabotRepoGroups.length > 0 && (
+                <button
+                  type="button"
+                  aria-expanded={allDependabotReposExpanded}
+                  onClick={handleToggleAllDependabotRepos}
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2.5 py-1 text-xs font-medium text-slate-300 hover:border-slate-600 hover:text-slate-100"
+                >
+                  {allDependabotReposExpanded ? "Collapse all" : "Expand all"}
+                </button>
+              )}
+              {greenDependabotCount > 0 && (
+                <button
+                  type="button"
+                  disabled={bulkMerging || mergingRepo !== null}
+                  onClick={() => void handleBulkMerge()}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                >
+                  <GitPullRequest className="h-3.5 w-3.5" />
+                  <span>
+                    {bulkMerging
+                      ? `Merging ${greenDependabotCount}...`
+                      : `Merge All Green (${greenDependabotCount})`}
+                  </span>
+                </button>
+              )}
+            </div>
           ) : null
         }
       >
@@ -853,30 +938,199 @@ export function ActionQueueView({
           </div>
         )}
 
-        {dependabotPrs.map((pr) => {
+        {dependabotRepoGroups.map((group) => (
+          <DependabotRepoGroupRow
+            key={group.repoName}
+            group={group}
+            groups={groups}
+            isExpanded={isRepoExpanded(group.repoName)}
+            onToggle={() =>
+              setExpandedDependabotRepos((prev) => ({
+                ...prev,
+                [group.repoName]: !(prev[group.repoName] ?? hasSearch),
+              }))
+            }
+            onExpandFromSearch={handleExpandDependabotRepo}
+            onMergeRepoGreen={() => void handleMergeRepoGreen(group)}
+            bulkMerging={bulkMerging}
+            mergingRepo={mergingRepo}
+            busyKeys={busyKeys}
+            orbitEnabled={orbitEnabled}
+            getSelectedMethod={getSelectedMethod}
+            withBusy={withBusy}
+            onMergePr={onMergePr}
+            onRerunCi={onRerunCi}
+            onClosePr={onClosePr}
+            onSnooze={onSnooze}
+            onUnsnooze={onUnsnooze}
+            onOpenOrbitModal={onOpenOrbitModal}
+          />
+        ))}
+      </QueueSection>
+    </div>
+  );
+}
+
+function DependabotRepoGroupRow({
+  group,
+  groups,
+  isExpanded,
+  onToggle,
+  onExpandFromSearch,
+  onMergeRepoGreen,
+  bulkMerging,
+  mergingRepo,
+  busyKeys,
+  orbitEnabled,
+  getSelectedMethod,
+  withBusy,
+  onMergePr,
+  onRerunCi,
+  onClosePr,
+  onSnooze,
+  onUnsnooze,
+  onOpenOrbitModal,
+}: {
+  group: DependabotRepoGroup;
+  groups: RepoGroup[];
+  isExpanded: boolean;
+  onToggle: () => void;
+  onExpandFromSearch: (repoName: string) => void;
+  onMergeRepoGreen: () => void;
+  bulkMerging: boolean;
+  mergingRepo: string | null;
+  busyKeys: Record<string, boolean>;
+  orbitEnabled: boolean;
+  getSelectedMethod: (pr: PullRequest) => MergeMethod;
+  withBusy: (key: string, fn: () => Promise<unknown>) => Promise<void>;
+  onMergePr: (repo: string, number: number, method: MergeMethod) => Promise<unknown>;
+  onRerunCi: (repo: string, number: number) => Promise<unknown>;
+  onClosePr: (repo: string, number: number) => Promise<unknown>;
+  onSnooze: (
+    targetType: "pr" | "issue" | "release",
+    targetKey: string,
+    opts: { until?: string | null; untilActivity?: boolean },
+  ) => Promise<unknown>;
+  onUnsnooze: (targetType: "pr" | "issue" | "release", targetKey: string) => Promise<unknown>;
+  onOpenOrbitModal: (target: OrbitDispatchTarget) => void;
+}) {
+  const bodyRef = useRef<HTMLDivElement>(null);
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (isExpanded) {
+      el.removeAttribute("hidden");
+    } else {
+      el.setAttribute("hidden", "until-found");
+    }
+  }, [isExpanded]);
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const handleBeforeMatch = () => {
+      onExpandFromSearch(group.repoName);
+    };
+    el.addEventListener("beforematch", handleBeforeMatch);
+    return () => el.removeEventListener("beforematch", handleBeforeMatch);
+  }, [group.repoName, onExpandFromSearch]);
+
+  return (
+    <div>
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-3 hover:bg-[#151e2e]/70">
+        <button
+          type="button"
+          aria-expanded={isExpanded}
+          onClick={onToggle}
+          className="flex min-w-0 flex-1 flex-wrap items-center gap-2 text-left focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-indigo-400"
+        >
+          <ChevronRight
+            className={`h-4 w-4 shrink-0 text-slate-400 motion-safe:transition-transform ${
+              isExpanded ? "rotate-90" : ""
+            }`}
+            aria-hidden="true"
+          />
+          {group.unreadCount > 0 && (
+            <span
+              className="h-2 w-2 rounded-full bg-indigo-400"
+              title="Updated since last seen"
+            />
+          )}
+          <span className="gho-mono text-sm font-semibold text-indigo-300">{group.repoName}</span>
+          <VisibilityBadge isPrivate={group.repoIsPrivate} />
+          <GroupChips groupIds={group.repoGroups} groups={groups} />
+          <span className="gho-mono rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+            {group.prs.length} PR{group.prs.length === 1 ? "" : "s"}
+          </span>
+          {group.greenPrs.length > 0 && (
+            <span className="gho-mono rounded-full border border-emerald-500/30 bg-emerald-500/12 px-2 py-0.5 text-[11px] font-medium text-emerald-300">
+              {group.greenPrs.length} green
+            </span>
+          )}
+          {group.failingCount > 0 && (
+            <span className="gho-mono rounded-full border border-rose-500/30 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+              {group.failingCount} failing
+            </span>
+          )}
+          {group.conflictingCount > 0 && (
+            <span className="gho-mono rounded-full border border-rose-500/30 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-300">
+              {group.conflictingCount} conflict{group.conflictingCount === 1 ? "" : "s"}
+            </span>
+          )}
+          {group.pendingCount > 0 && (
+            <span className="gho-mono rounded-full border border-amber-500/30 bg-amber-500/12 px-2 py-0.5 text-[11px] font-medium text-amber-300">
+              {group.pendingCount} pending
+            </span>
+          )}
+        </button>
+
+        {group.greenPrs.length > 0 && (
+          <button
+            type="button"
+            disabled={bulkMerging || mergingRepo !== null}
+            onClick={onMergeRepoGreen}
+            className="inline-flex shrink-0 items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-600/90 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+          >
+            <GitMerge className="h-3.5 w-3.5" />
+            <span>
+              {mergingRepo === group.repoName
+                ? `Merging ${group.greenPrs.length}...`
+                : `Merge Green (${group.greenPrs.length})`}
+            </span>
+          </button>
+        )}
+      </div>
+
+      <div
+        ref={bodyRef}
+        className="divide-y divide-slate-800/70 border-t border-slate-800/70 bg-[#090d14]/60"
+      >
+        {group.prs.map((pr) => {
           const key = buildPrTargetKey(pr.repoName, pr.number);
           const method = getSelectedMethod(pr);
           const isBusy = Boolean(busyKeys[key]);
           const isGreen = isDependabotGreen(pr);
           const isFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
-          const safeUrl = getSafeLinkUrl(pr.url);
 
           return (
             <div
               key={key}
-              className={`flex flex-col gap-3 p-4 lg:flex-row lg:items-center lg:justify-between ${
+              className={`flex flex-col gap-2.5 py-3 pl-8 pr-4 lg:flex-row lg:items-center lg:justify-between ${
                 pr.isSnoozed ? "opacity-65" : ""
               }`}
             >
               <div className="min-w-0 flex-1 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {pr.isUnread && (
-                    <span className="h-2 w-2 rounded-full bg-indigo-400" title="Updated since last seen" />
+                    <span
+                      className="h-2 w-2 rounded-full bg-indigo-400"
+                      title="Updated since last seen"
+                    />
                   )}
-                  <span className="gho-mono text-xs font-semibold text-indigo-300">
-                    {pr.repoName}#{pr.number}
+                  <span className="gho-mono text-xs font-semibold text-slate-300">
+                    #{pr.number}
                   </span>
-                  <VisibilityBadge isPrivate={pr.repoIsPrivate} />
                   <CiBadge state={pr.ciState} compact />
                   {pr.mergeable === "CONFLICTING" && (
                     <span className="rounded-full border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-200">
@@ -888,9 +1142,12 @@ export function ActionQueueView({
                       Safe
                     </span>
                   )}
-                  <GroupChips groupIds={pr.repoGroups} groups={groups} />
                 </div>
-                <div className="text-sm font-medium text-slate-100">{pr.title}</div>
+                <div>
+                  <GitHubTitleLink href={pr.url} className="text-sm font-medium">
+                    {pr.title}
+                  </GitHubTitleLink>
+                </div>
                 <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
                   <span>@{pr.author}</span>
                   <span className="gho-mono text-slate-500">
@@ -902,7 +1159,7 @@ export function ActionQueueView({
 
               <div className="flex flex-wrap items-center gap-1.5">
                 <ActionButton
-                  disabled={isBusy || bulkMerging}
+                  disabled={isBusy || bulkMerging || mergingRepo !== null}
                   tone={isGreen ? "emerald" : "default"}
                   icon={<GitMerge className="h-3.5 w-3.5" />}
                   label={isBusy ? "Merging..." : "Merge"}
@@ -950,12 +1207,11 @@ export function ActionQueueView({
                   onSnooze={(opts) => onSnooze("pr", key, opts)}
                   onUnsnooze={() => onUnsnooze("pr", key)}
                 />
-                {safeUrl && <ExternalIconLink href={safeUrl} label={`Open PR #${pr.number} on GitHub`} />}
               </div>
             </div>
           );
         })}
-      </QueueSection>
+      </div>
     </div>
   );
 }
@@ -1078,20 +1334,5 @@ function ActionButton({
       {icon}
       <span>{label}</span>
     </button>
-  );
-}
-
-function ExternalIconLink({ href, label }: { href: string; label: string }) {
-  return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      aria-label={label}
-      title={label}
-      className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-slate-700 bg-slate-800/70 text-slate-400 hover:border-slate-600 hover:text-slate-100"
-    >
-      <ExternalLink className="h-3.5 w-3.5" />
-    </a>
   );
 }
