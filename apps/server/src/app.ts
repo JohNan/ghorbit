@@ -169,7 +169,11 @@ function getCacheControl(requestPath: string, filePath: string): string {
     baseName === "index.html" ||
     baseName === "sw.js" ||
     baseName === "registersw.js" ||
-    baseName === "manifest.webmanifest"
+    baseName === "manifest.webmanifest" ||
+    baseName === "icon.svg" ||
+    baseName === "icon-maskable.svg" ||
+    baseName === "apple-touch-icon.png" ||
+    baseName.startsWith("pwa-")
   ) {
     return "no-cache";
   }

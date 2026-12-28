@@ -476,6 +476,8 @@ describe("createApp", () => {
       fs.writeFileSync(path.join(tmpStatic, "index.html"), "<html></html>");
       fs.writeFileSync(path.join(tmpStatic, "assets", "app-abc123.js"), "console.log(1);");
       fs.writeFileSync(path.join(tmpStatic, "sw.js"), "self.addEventListener('fetch',()=>{});");
+      fs.writeFileSync(path.join(tmpStatic, "icon.svg"), "<svg></svg>");
+      fs.writeFileSync(path.join(tmpStatic, "pwa-192x192.png"), "png");
 
       const { app } = setup({ staticDir: tmpStatic });
 
@@ -486,6 +488,14 @@ describe("createApp", () => {
       const swRes = await app.request("/sw.js");
       expect(swRes.status).toBe(200);
       expect(swRes.headers.get("cache-control")).toBe("no-cache");
+
+      const iconRes = await app.request("/icon.svg");
+      expect(iconRes.status).toBe(200);
+      expect(iconRes.headers.get("cache-control")).toBe("no-cache");
+
+      const pngRes = await app.request("/pwa-192x192.png");
+      expect(pngRes.status).toBe(200);
+      expect(pngRes.headers.get("cache-control")).toBe("no-cache");
 
       const assetRes = await app.request("/assets/app-abc123.js");
       expect(assetRes.status).toBe(200);
