@@ -15,10 +15,31 @@
       <feGaussianBlur stdDeviation="5" result="blur" />
       <feComposite in="SourceGraphic" in2="blur" operator="over" />
     </filter>
+    <style>
+      @media (prefers-reduced-motion: no-preference) {
+        .orbit-arc {
+          animation: gho-orbit-drift 10s linear infinite;
+        }
+        .sat-pulse {
+          animation: gho-sat-pulse 3.8s ease-in-out infinite;
+        }
+        .sat-pulse-alt {
+          animation: gho-sat-pulse 3.8s ease-in-out 1.4s infinite;
+        }
+      }
+      @keyframes gho-orbit-drift {
+        from { stroke-dashoffset: 0; }
+        to { stroke-dashoffset: -22; }
+      }
+      @keyframes gho-sat-pulse {
+        0%, 100% { opacity: 0.72; }
+        50% { opacity: 1; }
+      }
+    </style>
   </defs>
 
   <!-- Rear Dotted Orbital Arc -->
-  <path d="M 30 100 C 30 65, 170 65, 170 100" stroke="url(#gho-logo-ring-grad)" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 10" opacity="0.6"/>
+  <path class="orbit-arc" d="M 30 100 C 30 65, 170 65, 170 100" stroke="url(#gho-logo-ring-grad)" stroke-width="5" stroke-linecap="round" stroke-dasharray="1 10" opacity="0.6"/>
 
   <!-- Core Dark-Navy Planet -->
   <circle cx="100" cy="100" r="48" fill="#0F172A" stroke="url(#gho-logo-planet-grad)" stroke-width="4.5" filter="url(#gho-logo-glow)"/>
@@ -27,8 +48,8 @@
   <ellipse cx="100" cy="100" rx="76" ry="26" transform="rotate(-28 100 100)" stroke="url(#gho-logo-ring-grad)" stroke-width="4.5" fill="none"/>
 
   <!-- Dual Orbital Satellites -->
-  <circle cx="165" cy="65" r="7.5" fill="#10B981" filter="url(#gho-logo-glow)"/>
-  <circle cx="35" cy="134" r="5.5" fill="#38BDF8" filter="url(#gho-logo-glow)"/>
+  <circle class="sat-pulse" cx="165" cy="65" r="7.5" fill="#10B981" filter="url(#gho-logo-glow)"/>
+  <circle class="sat-pulse-alt" cx="35" cy="134" r="5.5" fill="#38BDF8" filter="url(#gho-logo-glow)"/>
 
   <!-- Inner Planet Git Merge / PR Branch Glyph -->
   <line x1="86" y1="82" x2="86" y2="120" stroke="#38BDF8" stroke-width="5.5" stroke-linecap="round"/>

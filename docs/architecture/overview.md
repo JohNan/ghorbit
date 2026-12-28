@@ -6,18 +6,7 @@ ghOrbit is structured as a minimal TypeScript monorepo with zero native runtime 
 
 ## Monorepo Layout
 
-```text
-ghorbit/
-├── packages/
-│   └── shared/      # Zod validation schemas, TypeScript types, target-key & bot helpers
-├── apps/
-│   ├── server/      # Hono REST API, GitHub GraphQL/REST sync, node:sqlite store, OrbitBridge
-│   └── web/         # React + Vite + Tailwind CSS v4 + Workbox PWA SPA
-├── docs/            # VitePress documentation & showcase site
-├── Dockerfile       # Multi-stage node:24.15.0-slim production image (non-root UID 1000)
-├── docker-compose.yml
-└── mise.toml        # Pinned Node 24.15.0 & pnpm 10.30.3 toolchain + tasks
-```
+![ghOrbit monorepo architecture](/diagrams/monorepo-layout.svg)
 
 - **`@ghorbit/shared`**: Single source of truth for request/response validation (`RepoNameSchema`, `WorkflowFileSchema`, `GitRefNameSchema`, `GROUP_ID_REGEX`, release statuses, Orbit dispatch schemas), snooze target-key builders (`repo#pr-N`, `repo#issue-N`, `repo#release`), and bot/Dependabot login classifiers.
 - **`@ghorbit/server`**: Hono HTTP server serving `/api/*` and (in production) static SPA assets from `STATIC_DIR` (`/app/public`) with strict MIME mapping, path-traversal guards, immutable caching for `/assets/*`, and `no-cache` for `index.html`, `sw.js`, and `manifest.webmanifest`.

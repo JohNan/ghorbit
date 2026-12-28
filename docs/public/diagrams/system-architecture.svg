@@ -27,6 +27,36 @@
     <style>
       .sans { font-family: Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
       .mono { font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }
+      .sa-flow {
+        opacity: 0;
+      }
+      @media (prefers-reduced-motion: no-preference) {
+        .sa-flow {
+          stroke-dasharray: 5 9;
+          stroke-linecap: round;
+          opacity: 0.9;
+          animation: sa-flow 2.8s linear infinite;
+        }
+        .sa-flow-slow {
+          animation-duration: 3.4s;
+          animation-delay: 0.5s;
+        }
+        .sa-flow-fast {
+          animation-duration: 2.6s;
+          animation-delay: 0.25s;
+        }
+        .sa-pulse {
+          animation: sa-pulse 3.5s ease-in-out infinite;
+        }
+      }
+      @keyframes sa-flow {
+        from { stroke-dashoffset: 28; }
+        to { stroke-dashoffset: 0; }
+      }
+      @keyframes sa-pulse {
+        0%, 100% { stroke-opacity: 0.4; }
+        50% { stroke-opacity: 0.95; }
+      }
     </style>
   </defs>
 
@@ -51,10 +81,12 @@
   <!-- Arrows Clients -> Caddy -->
   <line x1="274" y1="88" x2="274" y2="112" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#sa-arrow-sky)"/>
   <line x1="646" y1="88" x2="646" y2="112" stroke="#818cf8" stroke-width="1.6" marker-end="url(#sa-arrow-indigo)"/>
+  <line x1="274" y1="88" x2="274" y2="108" class="sa-flow sa-flow-fast" stroke="#7dd3fc" stroke-width="2" pointer-events="none"/>
+  <line x1="646" y1="88" x2="646" y2="108" class="sa-flow sa-flow-slow" stroke="#c7d2fe" stroke-width="2" pointer-events="none"/>
 
   <!-- Middle-Top Tier: Caddy Reverse Proxy -->
   <rect x="148" y="114" width="624" height="50" rx="11" fill="#141d33" stroke="#10b981" stroke-opacity="0.5" stroke-width="1.2"/>
-  <rect x="166" y="128" width="62" height="22" rx="6" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5" stroke-width="1"/>
+  <rect x="166" y="128" width="62" height="22" rx="6" class="sa-pulse" fill="#064e3b" stroke="#10b981" stroke-opacity="0.5" stroke-width="1"/>
   <text x="197" y="143" text-anchor="middle" class="mono" fill="#34d399" font-size="10.5" font-weight="700">HTTPS</text>
   <text x="242" y="136" class="sans" fill="#f1f5f9" font-size="13.5" font-weight="700">Caddy Reverse Proxy</text>
   <text x="414" y="136" class="mono" fill="#94a3b8" font-size="10.5">Tailscale MagicDNS / ACME DNS-01</text>
@@ -62,6 +94,7 @@
 
   <!-- Arrow Caddy -> Container -->
   <line x1="460" y1="164" x2="460" y2="186" stroke="#10b981" stroke-width="1.75" marker-end="url(#sa-arrow-emerald)"/>
+  <line x1="460" y1="164" x2="460" y2="182" class="sa-flow" stroke="#6ee7b7" stroke-width="2" pointer-events="none"/>
   <text x="474" y="179" class="mono" fill="#94a3b8" font-size="10">HTTP /1.1 → Port 3000</text>
 
   <!-- Core Container Box -->
@@ -117,9 +150,11 @@
 
   <!-- Bottom Arrows -->
   <line x1="265" y1="378" x2="265" y2="412" stroke="#38bdf8" stroke-width="1.75" marker-start="url(#sa-arrow-sky)" marker-end="url(#sa-arrow-sky)"/>
+  <line x1="265" y1="382" x2="265" y2="408" class="sa-flow sa-flow-fast" stroke="#7dd3fc" stroke-width="2" pointer-events="none"/>
   <text x="278" y="399" class="mono" fill="#cbd5e1" font-size="10">HTTPS · Fine-grained PAT</text>
 
   <line x1="676" y1="378" x2="676" y2="412" stroke="#818cf8" stroke-width="1.75" marker-start="url(#sa-arrow-indigo)" marker-end="url(#sa-arrow-indigo)"/>
+  <line x1="676" y1="382" x2="676" y2="408" class="sa-flow sa-flow-slow" stroke="#c7d2fe" stroke-width="2" pointer-events="none"/>
   <text x="689" y="399" class="mono" fill="#cbd5e1" font-size="10">WS /ws (tty) · orbit-net</text>
 
   <!-- Bottom Tier: External Services -->

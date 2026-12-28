@@ -32,11 +32,42 @@
   --vp-home-hero-image-filter: drop-shadow(0 0 42px rgba(99, 102, 241, 0.35));
 }
 
-/* Feature Cards */
+/* Top Reading Progress Bar (Scroll-Driven, progressive enhancement) */
+.gho-scroll-progress {
+  display: none;
+}
+
+/* Feature Cards with Glass Sheen Sweep */
 .VPFeature {
+  position: relative;
+  overflow: hidden;
   border: 1px solid rgba(67, 56, 202, 0.22) !important;
   background: radial-gradient(circle at top left, rgba(99, 102, 241, 0.08), transparent 70%), var(--vp-c-bg-soft) !important;
-  transition: transform 0.25s ease, border-color 0.25s ease, box-shadow 0.25s ease !important;
+  transition:
+    transform 0.28s ease-out,
+    scale 0.18s ease-out,
+    border-color 0.25s ease,
+    box-shadow 0.25s ease !important;
+  transition-timing-function: linear(0, 0.45 18%, 1.06 48%, 0.99 74%, 1), ease-out, ease, ease !important;
+}
+
+.VPFeature::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(129, 140, 248, 0.12) 50%,
+    transparent 80%
+  );
+  transform: translateX(-120%);
+  transition: transform 0.65s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.VPFeature:hover::after {
+  transform: translateX(120%);
 }
 
 .dark .VPFeature {
@@ -50,6 +81,10 @@
   box-shadow: 0 12px 30px -10px rgba(99, 102, 241, 0.22) !important;
 }
 
+.VPFeature:active {
+  scale: 0.985;
+}
+
 .dark .VPFeature:hover {
   border-color: rgba(129, 140, 248, 0.5) !important;
   box-shadow: 0 12px 30px -10px rgba(99, 102, 241, 0.3) !important;
@@ -58,10 +93,170 @@
 .VPFeature .icon {
   color: var(--vp-c-brand-1);
   background: var(--vp-c-brand-soft);
+  transition: transform 0.32s ease-out;
+  transition-timing-function: linear(0, 0.45 18%, 1.08 46%, 0.98 72%, 1);
+}
+
+.VPFeature:hover .icon {
+  transform: scale(1.12) rotate(-4deg);
 }
 
 .dark .VPFeature .icon {
   color: #a5b4fc;
+}
+
+/* Hero & Doc CTA Buttons */
+.VPButton {
+  position: relative;
+  overflow: hidden;
+  transition:
+    transform 0.28s ease-out,
+    scale 0.16s ease-out,
+    box-shadow 0.25s ease,
+    border-color 0.25s ease,
+    background-color 0.2s ease,
+    color 0.2s ease !important;
+  transition-timing-function: linear(0, 0.45 18%, 1.06 48%, 0.99 74%, 1), ease-out, ease, ease, ease, ease !important;
+}
+
+.VPButton:hover {
+  transform: translateY(-2px);
+}
+
+.VPButton:active {
+  scale: 0.97;
+}
+
+.VPButton:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 3px;
+}
+
+.VPButton.brand::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    115deg,
+    transparent 20%,
+    rgba(255, 255, 255, 0.24) 50%,
+    transparent 80%
+  );
+  transform: translateX(-125%);
+  transition: transform 0.6s cubic-bezier(0.22, 1, 0.36, 1);
+  pointer-events: none;
+}
+
+.VPButton.brand:hover {
+  box-shadow: 0 10px 26px -8px rgba(99, 102, 241, 0.55);
+}
+
+.VPButton.brand:hover::after {
+  transform: translateX(125%);
+}
+
+/* Navbar Logo & Link Micro-Interactions */
+.VPNavBarTitle .logo {
+  transition: transform 0.36s ease-out;
+  transition-timing-function: linear(0, 0.45 18%, 1.1 45%, 0.97 72%, 1);
+}
+
+.VPNavBarTitle .title:hover .logo {
+  transform: rotate(-18deg) scale(1.08);
+}
+
+.VPNavBarMenuLink {
+  position: relative;
+}
+
+.VPNavBarMenuLink::after {
+  content: "";
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  height: 2px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #38bdf8, #818cf8, #ec4899);
+  transform-origin: left center;
+  scale: 0 1;
+  transition: scale 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.VPNavBarMenuLink:hover::after,
+.VPNavBarMenuLink.active::after {
+  scale: 1 1;
+}
+
+.VPNavBarMenuLink:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+/* Sidebar Link Nudge */
+.VPSidebarItem.is-link > .item > .link {
+  transition: color 0.2s ease, translate 0.2s ease-out;
+}
+
+.VPSidebarItem.is-link > .item > .link:hover {
+  translate: 4px 0;
+}
+
+/* Prev / Next Pager Cards */
+.VPDocFooter .pager-link {
+  transition:
+    transform 0.25s ease-out,
+    scale 0.16s ease-out,
+    border-color 0.22s ease,
+    box-shadow 0.22s ease,
+    color 0.2s ease;
+}
+
+.VPDocFooter .pager-link:hover {
+  transform: translateY(-2px);
+  border-color: rgba(129, 140, 248, 0.55);
+  box-shadow: 0 10px 24px -12px rgba(99, 102, 241, 0.35);
+}
+
+.VPDocFooter .pager-link:active {
+  scale: 0.985;
+}
+
+.VPDocFooter .pager-link:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+/* Doc Callouts, Code Blocks, Copy Buttons & Tables */
+.vp-doc .custom-block {
+  transition: transform 0.24s ease-out, border-color 0.24s ease, box-shadow 0.24s ease;
+}
+
+.vp-doc .custom-block:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 10px 26px -16px rgba(99, 102, 241, 0.35);
+}
+
+.vp-doc div[class*="language-"] {
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.vp-doc div[class*="language-"]:hover {
+  border-color: rgba(129, 140, 248, 0.4);
+  box-shadow: 0 14px 32px -20px rgba(99, 102, 241, 0.4);
+}
+
+.vp-doc div[class*="language-"] > button.copy {
+  transition: opacity 0.2s ease, scale 0.15s ease-out, background-color 0.2s ease;
+}
+
+.vp-doc div[class*="language-"] > button.copy:active {
+  scale: 0.92;
+}
+
+.vp-doc tr {
+  transition: background-color 0.18s ease;
 }
 
 /* Always-dark Terminal Preview Window */
@@ -73,6 +268,13 @@
   overflow: hidden;
   margin: 2rem 0;
   font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  transition: border-color 0.28s ease, box-shadow 0.28s ease, transform 0.28s ease-out;
+}
+
+.terminal-window:hover {
+  transform: translateY(-2px);
+  border-color: rgba(56, 189, 248, 0.45);
+  box-shadow: 0 26px 48px -18px rgba(56, 189, 248, 0.22);
 }
 
 .terminal-header {
@@ -88,6 +290,11 @@
   height: 12px;
   border-radius: 50%;
   display: inline-block;
+  transition: transform 0.2s ease-out, opacity 0.2s ease;
+}
+
+.terminal-window:hover .terminal-dot {
+  transform: scale(1.1);
 }
 
 .terminal-dot.red { background: #ef4444; }
@@ -135,11 +342,60 @@
   padding: 1.25rem 1.5rem;
   border-radius: 12px;
   margin: 1.5rem 0;
+  transition: transform 0.25s ease-out, border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.orbit-banner:hover {
+  transform: translateY(-2px);
+  border-color: rgba(99, 102, 241, 0.55);
+  box-shadow: 0 14px 30px -16px rgba(99, 102, 241, 0.35);
 }
 
 .dark .orbit-banner {
   background: linear-gradient(135deg, rgba(56, 189, 248, 0.1), rgba(129, 140, 248, 0.1));
   border-color: rgba(129, 140, 248, 0.35);
+}
+
+/* Navbar Motion Pause / Play Toggle (WCAG 2.2.2) */
+.gho-motion-toggle {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-left: 8px;
+  border-radius: 999px;
+  border: 1px solid var(--vp-c-border);
+  background: var(--vp-c-bg-soft);
+  color: var(--vp-c-text-2);
+  cursor: pointer;
+  transition:
+    color 0.2s ease,
+    border-color 0.2s ease,
+    background-color 0.2s ease,
+    scale 0.15s ease-out;
+}
+
+.gho-motion-toggle:hover {
+  color: var(--vp-c-text-1);
+  border-color: var(--vp-c-brand-1);
+  background: var(--vp-c-brand-soft);
+}
+
+.gho-motion-toggle:active {
+  scale: 0.92;
+}
+
+.gho-motion-toggle:focus-visible {
+  outline: 2px solid var(--vp-c-brand-1);
+  outline-offset: 2px;
+}
+
+/* User pause switch stops all persistent CSS animations */
+html[data-motion="paused"] *,
+html[data-motion="paused"] *::before,
+html[data-motion="paused"] *::after {
+  animation-play-state: paused !important;
 }
 
 /* Vector Architecture & Preview Diagrams */
@@ -153,6 +409,261 @@
   border: 1px solid rgba(129, 140, 248, 0.25);
   box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.65);
   background: #090d16;
+  transition:
+    transform 0.3s cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 0.3s ease,
+    box-shadow 0.3s ease;
+}
+
+.vp-doc img[src*="/diagrams/"]:hover {
+  transform: translateY(-3px);
+  border-color: rgba(129, 140, 248, 0.5);
+  box-shadow: 0 24px 48px -20px rgba(79, 70, 229, 0.35);
+}
+
+/* Site-Wide Opt-In Motion (respects prefers-reduced-motion) */
+@media (prefers-reduced-motion: no-preference) {
+  /* Scroll reading progress bar */
+  @supports (animation-timeline: scroll()) {
+    .gho-scroll-progress {
+      display: block;
+      position: fixed;
+      inset: 0 0 auto 0;
+      height: 2.5px;
+      z-index: 60;
+      pointer-events: none;
+      background: linear-gradient(90deg, #38bdf8, #818cf8, #ec4899);
+      transform-origin: 0% 50%;
+      animation: gho-scroll-progress auto linear both;
+      animation-timeline: scroll(root block);
+    }
+  }
+
+  /* Hero ambient cosmic aura */
+  .VPHero .image-container {
+    position: relative;
+    animation: gho-hero-image-in 0.75s ease-out 0.14s both;
+    animation-timing-function: linear(0, 0.45 18%, 1.05 50%, 0.99 76%, 1);
+  }
+
+  .VPHero .image-container::before {
+    content: "";
+    position: absolute;
+    inset: -12%;
+    border-radius: 50%;
+    background: radial-gradient(
+      circle,
+      rgba(99, 102, 241, 0.28) 0%,
+      rgba(56, 189, 248, 0.14) 42%,
+      transparent 70%
+    );
+    pointer-events: none;
+    z-index: -1;
+    animation: gho-aura-pulse 9s ease-in-out infinite;
+  }
+
+  /* Choreographed hero text entrance */
+  .VPHero .heading {
+    animation: gho-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .VPHero .tagline {
+    animation: gho-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.11s both;
+  }
+
+  .VPHero .actions {
+    animation: gho-fade-up 0.6s cubic-bezier(0.22, 1, 0.36, 1) 0.22s both;
+  }
+
+  .VPHero .image-src {
+    transition: scale 0.35s ease-out;
+    transition-timing-function: linear(0, 0.45 18%, 1.06 48%, 0.99 74%, 1);
+    animation: gho-hero-float 7s ease-in-out infinite;
+  }
+
+  .VPHero .image-src:hover {
+    scale: 1.04;
+  }
+
+  .VPHomeHero .name .clip {
+    background-size: 200% 200%;
+    animation: gho-gradient-shift 10s ease-in-out infinite;
+  }
+
+  /* Staggered feature card grid entrance */
+  .VPFeatures .items > .item {
+    animation: gho-fade-up 0.55s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @supports (animation-delay: calc(sibling-index() * 0.1s)) {
+    .VPFeatures .items > .item {
+      animation-delay: calc(sibling-index() * 75ms);
+    }
+  }
+
+  @supports not (animation-delay: calc(sibling-index() * 0.1s)) {
+    .VPFeatures .items > .item:nth-child(1) { animation-delay: 75ms; }
+    .VPFeatures .items > .item:nth-child(2) { animation-delay: 150ms; }
+    .VPFeatures .items > .item:nth-child(3) { animation-delay: 225ms; }
+    .VPFeatures .items > .item:nth-child(4) { animation-delay: 300ms; }
+    .VPFeatures .items > .item:nth-child(5) { animation-delay: 375ms; }
+    .VPFeatures .items > .item:nth-child(6) { animation-delay: 450ms; }
+  }
+
+  /* Subtle route-change entrance */
+  .gho-route-enter {
+    animation: gho-route-enter 0.32s cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  /* Terminal blinking cursor */
+  .terminal-body::after {
+    content: "";
+    display: inline-block;
+    width: 0.55em;
+    height: 1.05em;
+    vertical-align: text-bottom;
+    margin-left: 4px;
+    background: #38bdf8;
+    border-radius: 2px;
+    animation: gho-cursor-pulse 1.4s ease-in-out infinite;
+  }
+
+  /* Site-wide scroll-driven entry reveals */
+  @supports ((animation-timeline: view()) and (animation-range: entry)) {
+    .vp-doc img[src*="/diagrams/"],
+    .terminal-window,
+    .orbit-banner,
+    .vp-doc .custom-block,
+    .vp-doc div[class*="language-"],
+    .vp-doc table,
+    .vp-doc h2 {
+      animation: gho-scroll-reveal auto linear both;
+      animation-timeline: view();
+      animation-range: entry 0% entry 28%;
+    }
+  }
+}
+
+/* Reduced-motion guard: keep color/border feedback, remove spatial motion */
+@media (prefers-reduced-motion: reduce) {
+  .VPFeature,
+  .VPFeature::after,
+  .VPFeature .icon,
+  .VPButton,
+  .VPButton.brand::after,
+  .VPNavBarTitle .logo,
+  .VPSidebarItem.is-link > .item > .link,
+  .VPDocFooter .pager-link,
+  .vp-doc img[src*="/diagrams/"],
+  .vp-doc .custom-block,
+  .terminal-window,
+  .terminal-dot,
+  .orbit-banner,
+  .gho-motion-toggle,
+  .vp-doc div[class*="language-"] > button.copy {
+    transform: none !important;
+    translate: none !important;
+    scale: none !important;
+    transition: color 0.15s ease, background-color 0.15s ease, border-color 0.15s ease !important;
+  }
+
+  .VPFeature::after,
+  .VPButton.brand::after {
+    display: none;
+  }
+}
+
+@keyframes gho-scroll-progress {
+  from {
+    scale: 0 1;
+  }
+  to {
+    scale: 1 1;
+  }
+}
+
+@keyframes gho-fade-up {
+  from {
+    opacity: 0;
+    translate: 0 16px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes gho-hero-image-in {
+  from {
+    opacity: 0;
+    scale: 0.9;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@keyframes gho-aura-pulse {
+  0%, 100% {
+    opacity: 0.55;
+    scale: 0.96;
+  }
+  50% {
+    opacity: 0.95;
+    scale: 1.06;
+  }
+}
+
+@keyframes gho-hero-float {
+  0%, 100% {
+    translate: 0 0;
+  }
+  50% {
+    translate: 0 -7px;
+  }
+}
+
+@keyframes gho-gradient-shift {
+  0%, 100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@keyframes gho-route-enter {
+  from {
+    opacity: 0.35;
+    translate: 0 10px;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+  }
+}
+
+@keyframes gho-cursor-pulse {
+  0%, 100% {
+    opacity: 0.9;
+  }
+  50% {
+    opacity: 0.2;
+  }
+}
+
+@keyframes gho-scroll-reveal {
+  from {
+    opacity: 0.3;
+    translate: 0 18px;
+    scale: 0.99;
+  }
+  to {
+    opacity: 1;
+    translate: 0 0;
+    scale: 1;
+  }
 }
 
 /* High-Contrast / Forced Colors Mode */
@@ -160,7 +671,12 @@
   .VPFeature,
   .terminal-window,
   .orbit-banner,
+  .gho-motion-toggle,
   .vp-doc img[src*="/diagrams/"] {
     border: 1px solid CanvasText !important;
+  }
+
+  .gho-scroll-progress {
+    display: none;
   }
 }
