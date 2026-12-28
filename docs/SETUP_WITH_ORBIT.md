@@ -1,6 +1,6 @@
-# Server Deployment Runbook: ghOrbit Alongside Orbit (`agy-web-ui`)
+# Server Deployment Runbook: ghOrbit Alongside Orbit
 
-Deterministic, machine-executable deployment guide for running ghOrbit on a Linux host alongside an existing [Orbit](https://johnan.github.io/orbit/) ([`agy-web-ui`](https://github.com/JohNan/orbit)) installation. All identifiers in this guide are generic placeholders (`your-github-user`, `ghorbit.your-tailnet.ts.net`, `orbit.your-tailnet.ts.net`, `ghorbit.example.com`).
+Deterministic, machine-executable deployment guide for running ghOrbit on a Linux host alongside an existing [Orbit](https://johnan.github.io/orbit/) installation. All identifiers in this guide are generic placeholders (`your-github-user`, `ghorbit.your-tailnet.ts.net`, `orbit.your-tailnet.ts.net`, `ghorbit.example.com`).
 
 ## 1. Architecture Rationale
 

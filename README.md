@@ -26,7 +26,7 @@ GitHub's web UI is great right up until you maintain 15+ repositories and Sunday
 - **One triage feed instead of 30 tabs**: Pulls review-requested PRs, red CI runs, open issues, and overdue releases from every synced repo into a single prioritized queue (complete with snooze for PRs you're strategically ignoring until upstream wakes up).
 - **Dependabot bulk therapy**: Groups bot PRs by repo and lets you verify and squash-merge every green, conflict-free bump in one shot instead of clicking *Squash and merge* 42 times like it's a side quest.
 - **No more fossilized releases**: Tracks every repo across **unreleased commits**, **drafts**, **pre-releases waiting to grow up into stable**, and **published** releases—with commit diffs right next to the publish button.
-- **1-click chore delegation to [Orbit](https://johnan.github.io/orbit/)**: Sends PR reviews, merge conflicts, and issues straight to an [Orbit](https://johnan.github.io/orbit/) ([agy-web-ui](https://github.com/JohNan/orbit)) AI agent session—auto-cloning missing repos on demand so you can stop playing copy-paste middleman between GitHub and your terminal.
+- **1-click chore delegation to [Orbit](https://johnan.github.io/orbit/)**: Sends PR reviews, merge conflicts, and issues straight to an [Orbit](https://johnan.github.io/orbit/) AI agent session—auto-cloning missing repos on demand so you can stop playing copy-paste middleman between GitHub and your terminal.
 
 ## Key Features
 
@@ -37,7 +37,7 @@ GitHub's web UI is great right up until you maintain 15+ repositories and Sunday
 | **4-State Release Tracking** | Tracks repository release lifecycle across `unreleased`, `draft`, `prerelease`, and `published` states with commit comparison. | [Using ghOrbit](https://johnan.github.io/ghorbit/guide/using-ghorbit) |
 | **Dynamic `workflow_dispatch`** | Parses workflow YAML inputs (`choice`, `boolean`, `string`, `number`, `environment`) and renders validated dispatch forms. | [Using ghOrbit](https://johnan.github.io/ghorbit/guide/using-ghorbit) |
 | **Repo Portfolio** | Synced overview of repository metadata, default branch status, open counts, and local clone state under `WORKSPACE_DIR`. | [Architecture Overview](https://johnan.github.io/ghorbit/architecture/overview) |
-| **Optional [Orbit](https://johnan.github.io/orbit/) Integration** | Links repositories and issues directly to [Orbit](https://johnan.github.io/orbit/) ([agy-web-ui](https://github.com/JohNan/orbit)) sessions when `ORBIT_API_URL` and `ORBIT_PUBLIC_URL` are configured. | [Orbit Integration](https://johnan.github.io/ghorbit/guide/orbit-integration) |
+| **Optional [Orbit](https://johnan.github.io/orbit/) Integration** | Links repositories and issues directly to [Orbit](https://johnan.github.io/orbit/) sessions when `ORBIT_API_URL` and `ORBIT_PUBLIC_URL` are configured. | [Orbit Integration](https://johnan.github.io/ghorbit/guide/orbit-integration) |
 | **Environment & Runtime Config** | Typed configuration reference covering GitHub tokens, polling, workspace paths, auth, and [Orbit](https://johnan.github.io/orbit/) endpoints. | [Configuration Reference](https://johnan.github.io/ghorbit/reference/configuration) |
 
 ## Architecture

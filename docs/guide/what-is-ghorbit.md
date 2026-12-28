@@ -2,7 +2,7 @@
 
 **ghOrbit** is a self-hosted GitHub operations command center and Progressive Web App (PWA) designed for developers who maintain multiple repositories and want a single, fast surface for daily triage, bulk merges, release management, and workflow dispatch.
 
-It runs as a lightweight Node.js + SQLite container bound to localhost (or behind a private reverse proxy such as Caddy + Tailscale). You can run it **completely standalone**, or pair it with **[Orbit](https://johnan.github.io/orbit/)** ([`agy-web-ui`](https://github.com/JohNan/orbit)) to dispatch coding tasks straight into persistent AI agent terminal sessions.
+It runs as a lightweight Node.js + SQLite container bound to localhost (or behind a private reverse proxy such as Caddy + Tailscale). You can run it **completely standalone**, or pair it with **[Orbit](https://johnan.github.io/orbit/)** to dispatch coding tasks straight into persistent AI agent terminal sessions.
 
 ![Before and after using ghOrbit](/diagrams/use-case-workflow.svg)
 

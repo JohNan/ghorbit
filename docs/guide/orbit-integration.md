@@ -1,6 +1,6 @@
 # Orbit Integration
 
-ghOrbit integrates optionally with **[Orbit](https://johnan.github.io/orbit/)** ([`agy-web-ui`](https://github.com/JohNan/orbit)) so you can jump from any GitHub pull request, merge conflict, Dependabot update, or issue directly into a persistent AI agent terminal session (`agy`).
+ghOrbit integrates optionally with **[Orbit](https://johnan.github.io/orbit/)** so you can jump from any GitHub pull request, merge conflict, Dependabot update, or issue directly into a persistent AI agent terminal session (`agy`).
 
 Leave `ORBIT_API_URL` empty to disable [Orbit](https://johnan.github.io/orbit/) integration completely.
 
