@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { RepoGroup, RepoSettingsPatch, RepoSummary } from "@ghorbit/shared";
 import {
-  ExternalLink,
   EyeOff,
   FolderCog,
   Orbit,
@@ -17,6 +16,7 @@ import {
   ReleaseStatusBadge,
   VisibilityBadge,
 } from "./Badges";
+import { GitHubTitleLink } from "./GitHubLink";
 import type { OrbitDispatchTarget } from "./OrbitDispatchModal";
 import type { ReleaseDrawerTab } from "./ReleaseDrawer";
 
@@ -106,7 +106,9 @@ export function PortfolioView({
                 </tr>
               ) : (
                 sorted.map((repo) => {
-                  const safeUrl = getSafeLinkUrl(repo.url);
+                  const releaseUrl = repo.latestRelease
+                    ? getSafeLinkUrl(repo.latestRelease.url)
+                    : "";
                   return (
                     <tr
                       key={repo.name}
@@ -115,7 +117,9 @@ export function PortfolioView({
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           {repo.pinned && <Pin className="h-3 w-3 text-amber-400" />}
-                          <span className="gho-mono font-semibold text-slate-100">{repo.name}</span>
+                          <GitHubTitleLink href={repo.url} className="gho-mono font-semibold">
+                            {repo.name}
+                          </GitHubTitleLink>
                           <VisibilityBadge isPrivate={repo.isPrivate} />
                         </div>
                         <div className="mt-0.5 flex items-center gap-2 text-[11px] text-slate-500">
@@ -156,11 +160,21 @@ export function PortfolioView({
                             unreleasedCount={repo.unreleasedCommitCount}
                             compact
                           />
-                          {repo.latestRelease && (
-                            <span className="gho-mono text-[10px] text-slate-400">
-                              {repo.latestRelease.tagName}
-                            </span>
-                          )}
+                          {repo.latestRelease &&
+                            (releaseUrl ? (
+                              <a
+                                href={releaseUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="gho-mono text-[10px] text-slate-400 hover:text-indigo-300 hover:underline"
+                              >
+                                {repo.latestRelease.tagName}
+                              </a>
+                            ) : (
+                              <span className="gho-mono text-[10px] text-slate-400">
+                                {repo.latestRelease.tagName}
+                              </span>
+                            ))}
                         </div>
                       </td>
                       {orbitEnabled && (
@@ -233,17 +247,6 @@ export function PortfolioView({
                               <Orbit className="h-3.5 w-3.5" />
                             </button>
                           )}
-                          {safeUrl && (
-                            <a
-                              href={safeUrl}
-                              target="_blank"
-                              rel="noopener noreferrer"
-                              title={`Open ${repo.name} on GitHub`}
-                              className="rounded border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100"
-                            >
-                              <ExternalLink className="h-3.5 w-3.5" />
-                            </a>
-                          )}
                         </div>
                       </td>
                     </tr>
@@ -262,9 +265,7 @@ export function PortfolioView({
             No repositories match your current filters.
           </div>
         ) : (
-          sorted.map((repo) => {
-            const safeUrl = getSafeLinkUrl(repo.url);
-            return (
+          sorted.map((repo) => (
               <div
                 key={repo.name}
                 className={`gho-surface space-y-2.5 rounded-xl p-3.5 ${repo.muted ? "opacity-60" : ""}`}
@@ -273,9 +274,9 @@ export function PortfolioView({
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <CiDot state={repo.defaultBranchCi} />
-                      <span className="gho-mono text-xs font-semibold text-slate-100">
+                      <GitHubTitleLink href={repo.url} className="gho-mono text-xs font-semibold">
                         {repo.name}
-                      </span>
+                      </GitHubTitleLink>
                       <VisibilityBadge isPrivate={repo.isPrivate} />
                     </div>
                     <div className="mt-1 flex flex-wrap items-center gap-2 text-[11px] text-slate-400">
@@ -350,21 +351,9 @@ export function PortfolioView({
                   >
                     Sync
                   </button>
-                  {safeUrl && (
-                    <a
-                      href={safeUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="ml-auto rounded border border-slate-700 p-1 text-slate-400"
-                      aria-label={`Open ${repo.name}`}
-                    >
-                      <ExternalLink className="h-3.5 w-3.5" />
-                    </a>
-                  )}
                 </div>
               </div>
-            );
-          })
+          ))
         )}
       </div>
     </div>

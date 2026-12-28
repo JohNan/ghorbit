@@ -3,6 +3,7 @@ import type {
   Issue,
   OrbitDispatchAction,
   PullRequest,
+  ReleaseRecord,
   ReleaseStatusType,
   RepoSummary,
   ReviewDecision,
@@ -226,6 +227,10 @@ export function filterRepos(
       repo.description ?? "",
       repo.primaryLanguage ?? "",
       repo.latestRelease?.tagName ?? "",
+      repo.latestRelease?.name ?? "",
+      repo.latestPrerelease?.tagName ?? "",
+      repo.latestPrerelease?.name ?? "",
+      ...repo.draftReleases.map((r) => r.tagName),
       ...repo.topics,
     ]
       .join(" ")
@@ -288,6 +293,184 @@ export function countGreenDependabot(prs: readonly PullRequest[]): number {
     if (isDependabotGreen(pr)) count += 1;
   }
   return count;
+}
+
+export interface DependabotRepoGroup {
+  repoName: string;
+  repoOwner: string;
+  repoIsPrivate: boolean;
+  repoGroups: string[];
+  prs: PullRequest[];
+  greenPrs: PullRequest[];
+  failingCount: number;
+  conflictingCount: number;
+  pendingCount: number;
+  unreadCount: number;
+  latestUpdatedAt: string;
+}
+
+function parseTimestampOrZero(iso: string): number {
+  const parsed = Date.parse(iso);
+  return Number.isNaN(parsed) ? 0 : parsed;
+}
+
+export function groupDependabotByRepo(prs: readonly PullRequest[]): DependabotRepoGroup[] {
+  const byRepo = new Map<string, PullRequest[]>();
+  for (const pr of prs) {
+    const bucket = byRepo.get(pr.repoName);
+    if (bucket) {
+      bucket.push(pr);
+    } else {
+      byRepo.set(pr.repoName, [pr]);
+    }
+  }
+
+  const groups: DependabotRepoGroup[] = [];
+  for (const [repoName, repoPrs] of byRepo) {
+    const sortedPrs = [...repoPrs].sort((a, b) => {
+      const greenDiff = (isDependabotGreen(b) ? 1 : 0) - (isDependabotGreen(a) ? 1 : 0);
+      if (greenDiff !== 0) return greenDiff;
+      const timeDiff = parseTimestampOrZero(b.updatedAt) - parseTimestampOrZero(a.updatedAt);
+      if (timeDiff !== 0) return timeDiff;
+      return b.number - a.number;
+    });
+
+    const first = sortedPrs[0]!;
+    const greenPrs = sortedPrs.filter(isDependabotGreen);
+    let failingCount = 0;
+    let conflictingCount = 0;
+    let pendingCount = 0;
+    let unreadCount = 0;
+    let latestUpdatedAt = first.updatedAt;
+    let latestTime = parseTimestampOrZero(first.updatedAt);
+
+    for (const pr of sortedPrs) {
+      if (pr.ciState === "FAILURE" || pr.ciState === "ERROR") failingCount += 1;
+      if (pr.mergeable === "CONFLICTING") conflictingCount += 1;
+      if (pr.ciState === "PENDING" || pr.ciState === "EXPECTED") pendingCount += 1;
+      if (pr.isUnread) unreadCount += 1;
+      const t = parseTimestampOrZero(pr.updatedAt);
+      if (t > latestTime) {
+        latestTime = t;
+        latestUpdatedAt = pr.updatedAt;
+      }
+    }
+
+    groups.push({
+      repoName,
+      repoOwner: first.repoOwner,
+      repoIsPrivate: first.repoIsPrivate,
+      repoGroups: first.repoGroups,
+      prs: sortedPrs,
+      greenPrs,
+      failingCount,
+      conflictingCount,
+      pendingCount,
+      unreadCount,
+      latestUpdatedAt,
+    });
+  }
+
+  return groups.sort((a, b) => {
+    const hasGreenDiff = (b.greenPrs.length > 0 ? 1 : 0) - (a.greenPrs.length > 0 ? 1 : 0);
+    if (hasGreenDiff !== 0) return hasGreenDiff;
+    const timeDiff =
+      parseTimestampOrZero(b.latestUpdatedAt) - parseTimestampOrZero(a.latestUpdatedAt);
+    if (timeDiff !== 0) return timeDiff;
+    return a.repoName.localeCompare(b.repoName);
+  });
+}
+
+export type ReleaseFilterMode = "all" | "released" | "actionable" | "no_releases";
+export type ReleaseSortMode = "published" | "name" | "status" | "unreleased";
+
+const RELEASE_STATUS_RANK: Record<ReleaseStatusType, number> = {
+  draft_stable: 1,
+  prerelease_pending_stable: 2,
+  draft_prerelease: 3,
+  unreleased_commits: 4,
+  up_to_date: 5,
+  no_releases: 6,
+};
+
+function getReleaseTimestamp(release: ReleaseRecord | null): number {
+  if (!release) return Number.NEGATIVE_INFINITY;
+  const parsed = Date.parse(release.publishedAt ?? release.createdAt);
+  return Number.isNaN(parsed) ? Number.NEGATIVE_INFINITY : parsed;
+}
+
+export function getLatestPublishedRelease(repo: RepoSummary): ReleaseRecord | null {
+  const { latestRelease, latestPrerelease } = repo;
+  if (!latestRelease && !latestPrerelease) return null;
+  if (!latestRelease) return latestPrerelease;
+  if (!latestPrerelease) return latestRelease;
+  return getReleaseTimestamp(latestPrerelease) > getReleaseTimestamp(latestRelease)
+    ? latestPrerelease
+    : latestRelease;
+}
+
+export function hasNewerPrerelease(repo: RepoSummary): boolean {
+  if (!repo.latestRelease || !repo.latestPrerelease) return false;
+  return getReleaseTimestamp(repo.latestPrerelease) > getReleaseTimestamp(repo.latestRelease);
+}
+
+export function formatIsoDate(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const ts = Date.parse(iso);
+  if (Number.isNaN(ts)) return "";
+  return new Date(ts).toISOString().slice(0, 10);
+}
+
+export function filterAndSortRepoReleases(
+  repos: readonly RepoSummary[],
+  opts: { statusFilter: ReleaseFilterMode; sortBy: ReleaseSortMode },
+): RepoSummary[] {
+  const filtered = repos.filter((repo) => {
+    switch (opts.statusFilter) {
+      case "released":
+        return repo.latestRelease !== null || repo.latestPrerelease !== null;
+      case "actionable":
+        return (
+          repo.releaseStatus === "draft_stable" ||
+          repo.releaseStatus === "draft_prerelease" ||
+          repo.releaseStatus === "prerelease_pending_stable" ||
+          repo.releaseStatus === "unreleased_commits"
+        );
+      case "no_releases":
+        return repo.latestRelease === null && repo.latestPrerelease === null;
+      case "all":
+      default:
+        return true;
+    }
+  });
+
+  return [...filtered].sort((a, b) => {
+    switch (opts.sortBy) {
+      case "name":
+        return a.name.localeCompare(b.name);
+      case "status": {
+        const rankDiff =
+          RELEASE_STATUS_RANK[a.releaseStatus] - RELEASE_STATUS_RANK[b.releaseStatus];
+        if (rankDiff !== 0) return rankDiff;
+        const aTs = getReleaseTimestamp(getLatestPublishedRelease(a));
+        const bTs = getReleaseTimestamp(getLatestPublishedRelease(b));
+        if (aTs !== bTs) return bTs - aTs;
+        return a.name.localeCompare(b.name);
+      }
+      case "unreleased": {
+        const countDiff = b.unreleasedCommitCount - a.unreleasedCommitCount;
+        if (countDiff !== 0) return countDiff;
+        return a.name.localeCompare(b.name);
+      }
+      case "published":
+      default: {
+        const aTs = getReleaseTimestamp(getLatestPublishedRelease(a));
+        const bTs = getReleaseTimestamp(getLatestPublishedRelease(b));
+        if (aTs !== bTs) return bTs - aTs;
+        return a.name.localeCompare(b.name);
+      }
+    }
+  });
 }
 
 export function formatNumberCompact(value: number): string {

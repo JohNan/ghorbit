@@ -1,15 +1,20 @@
 import { describe, expect, it } from "vitest";
-import type { Issue, PullRequest, RepoSummary } from "@ghorbit/shared";
+import { type Issue, type PullRequest, type ReleaseRecord, type RepoSummary } from "@ghorbit/shared";
 import {
   buildDefaultOrbitPrompt,
   countGreenDependabot,
+  filterAndSortRepoReleases,
   filterIssues,
   filterPullRequests,
   filterRepos,
+  formatIsoDate,
   formatRelativeTime,
   getCiStatusMeta,
+  getLatestPublishedRelease,
   getReleaseStatusMeta,
+  groupDependabotByRepo,
   hasActiveFilters,
+  hasNewerPrerelease,
   isDependabotGreen,
   normalizeHexColor,
   parseLabelInput,
@@ -76,6 +81,25 @@ function makeIssue(overrides: Partial<Issue> = {}): Issue {
     isUnread: true,
     orbitSession: null,
     localWorkspaceExists: false,
+    ...overrides,
+  };
+}
+
+function makeRelease(overrides: Partial<ReleaseRecord> = {}): ReleaseRecord {
+  return {
+    id: 1,
+    nodeId: null,
+    repoName: "sample-ha-integration",
+    tagName: "v1.0.0",
+    targetCommitish: "main",
+    name: "Release 1.0.0",
+    body: "## Changes\n- Initial release",
+    isDraft: false,
+    isPrerelease: false,
+    url: "https://github.com/octocat/sample-ha-integration/releases/tag/v1.0.0",
+    createdAt: "2026-01-01T10:00:00.000Z",
+    publishedAt: "2026-01-01T12:00:00.000Z",
+    updatedAt: "2026-01-01T12:00:00.000Z",
     ...overrides,
   };
 }
@@ -281,5 +305,306 @@ describe("filters & formatting utilities", () => {
     expect(
       hasActiveFilters({ groupId: "web", visibility: "all", search: "", showSnoozed: false }),
     ).toBe(true);
+  });
+
+  it("groups and sorts dependabot PRs by repository", () => {
+    expect(groupDependabotByRepo([])).toEqual([]);
+
+    const groups = groupDependabotByRepo([
+      makePr({
+        repoName: "beta-repo",
+        number: 10,
+        isBot: true,
+        isDependabot: true,
+        ciState: "FAILURE",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-03T12:00:00.000Z",
+        isUnread: true,
+      }),
+      makePr({
+        repoName: "zeta-repo",
+        number: 2,
+        isBot: true,
+        isDependabot: true,
+        ciState: "PENDING",
+        mergeable: "UNKNOWN",
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makePr({
+        repoName: "zeta-repo",
+        number: 3,
+        isBot: true,
+        isDependabot: true,
+        ciState: "SUCCESS",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-01T08:00:00.000Z",
+        isUnread: true,
+      }),
+      makePr({
+        repoName: "zeta-repo",
+        number: 4,
+        isBot: true,
+        isDependabot: true,
+        ciState: "SUCCESS",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-01T12:00:00.000Z",
+      }),
+      makePr({
+        repoName: "alpha-repo",
+        number: 5,
+        isBot: true,
+        isDependabot: true,
+        ciState: "SUCCESS",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makePr({
+        repoName: "alpha-repo",
+        number: 6,
+        isBot: true,
+        isDependabot: true,
+        ciState: "ERROR",
+        mergeable: "CONFLICTING",
+        updatedAt: "2026-01-01T10:00:00.000Z",
+      }),
+      makePr({
+        repoName: "gamma-repo",
+        number: 7,
+        isBot: true,
+        isDependabot: true,
+        ciState: "EXPECTED",
+        mergeable: "UNKNOWN",
+        updatedAt: "2026-01-03T12:00:00.000Z",
+      }),
+    ]);
+
+    expect(groups.map((g) => g.repoName)).toEqual([
+      "alpha-repo",
+      "zeta-repo",
+      "beta-repo",
+      "gamma-repo",
+    ]);
+
+    const zeta = groups[1]!;
+    expect(zeta.prs.map((p) => p.number)).toEqual([4, 3, 2]);
+    expect(zeta.greenPrs.map((p) => p.number)).toEqual([4, 3]);
+    expect(zeta.failingCount).toBe(0);
+    expect(zeta.conflictingCount).toBe(0);
+    expect(zeta.pendingCount).toBe(1);
+    expect(zeta.unreadCount).toBe(1);
+    expect(zeta.latestUpdatedAt).toBe("2026-01-02T12:00:00.000Z");
+
+    const alpha = groups[0]!;
+    expect(alpha.greenPrs.map((p) => p.number)).toEqual([5]);
+    expect(alpha.failingCount).toBe(1);
+    expect(alpha.conflictingCount).toBe(1);
+    expect(alpha.pendingCount).toBe(0);
+    expect(alpha.unreadCount).toBe(0);
+    expect(alpha.latestUpdatedAt).toBe("2026-01-02T12:00:00.000Z");
+
+    const beta = groups[2]!;
+    expect(beta.greenPrs).toEqual([]);
+    expect(beta.failingCount).toBe(1);
+    expect(beta.unreadCount).toBe(1);
+
+    const gamma = groups[3]!;
+    expect(gamma.pendingCount).toBe(1);
+  });
+
+  it("resolves latest published releases, newer prereleases, and ISO dates", () => {
+    const stableOlder = makeRelease({
+      id: 1,
+      tagName: "v1.0.0",
+      publishedAt: "2026-01-01T12:00:00.000Z",
+    });
+    const stableNewer = makeRelease({
+      id: 2,
+      tagName: "v2.0.0",
+      publishedAt: "2026-01-10T12:00:00.000Z",
+    });
+    const preOlder = makeRelease({
+      id: 3,
+      tagName: "v2.0.0-beta.1",
+      isPrerelease: true,
+      publishedAt: "2026-01-05T12:00:00.000Z",
+    });
+    const preNewer = makeRelease({
+      id: 4,
+      tagName: "v2.1.0-rc.1",
+      isPrerelease: true,
+      publishedAt: "2026-01-15T12:00:00.000Z",
+    });
+
+    const noneRepo = makeRepo({ latestRelease: null, latestPrerelease: null });
+    expect(getLatestPublishedRelease(noneRepo)).toBeNull();
+    expect(hasNewerPrerelease(noneRepo)).toBe(false);
+
+    const stableOnly = makeRepo({ latestRelease: stableOlder, latestPrerelease: null });
+    expect(getLatestPublishedRelease(stableOnly)?.tagName).toBe("v1.0.0");
+    expect(hasNewerPrerelease(stableOnly)).toBe(false);
+
+    const preOnly = makeRepo({ latestRelease: null, latestPrerelease: preOlder });
+    expect(getLatestPublishedRelease(preOnly)?.tagName).toBe("v2.0.0-beta.1");
+    expect(hasNewerPrerelease(preOnly)).toBe(false);
+
+    const stableBeatsPre = makeRepo({
+      latestRelease: stableNewer,
+      latestPrerelease: preOlder,
+    });
+    expect(getLatestPublishedRelease(stableBeatsPre)?.tagName).toBe("v2.0.0");
+    expect(hasNewerPrerelease(stableBeatsPre)).toBe(false);
+
+    const preBeatsStable = makeRepo({
+      latestRelease: stableNewer,
+      latestPrerelease: preNewer,
+    });
+    expect(getLatestPublishedRelease(preBeatsStable)?.tagName).toBe("v2.1.0-rc.1");
+    expect(hasNewerPrerelease(preBeatsStable)).toBe(true);
+
+    expect(formatIsoDate("2026-01-15T12:34:56.000Z")).toBe("2026-01-15");
+    expect(formatIsoDate(null)).toBe("");
+    expect(formatIsoDate(undefined)).toBe("");
+    expect(formatIsoDate("not-a-date")).toBe("");
+  });
+
+  it("filters and sorts repository releases across all modes", () => {
+    const repos = [
+      makeRepo({
+        name: "repo-draft",
+        releaseStatus: "draft_stable",
+        unreleasedCommitCount: 2,
+        latestRelease: makeRelease({ tagName: "v1.0.0", publishedAt: "2026-01-05T00:00:00.000Z" }),
+      }),
+      makeRepo({
+        name: "repo-pre-pending",
+        releaseStatus: "prerelease_pending_stable",
+        unreleasedCommitCount: 0,
+        latestPrerelease: makeRelease({
+          tagName: "v2.0.0-rc.1",
+          isPrerelease: true,
+          publishedAt: "2026-01-20T00:00:00.000Z",
+        }),
+      }),
+      makeRepo({
+        name: "repo-unreleased",
+        releaseStatus: "unreleased_commits",
+        unreleasedCommitCount: 9,
+        latestRelease: makeRelease({ tagName: "v0.9.0", publishedAt: "2026-01-10T00:00:00.000Z" }),
+      }),
+      makeRepo({
+        name: "repo-current",
+        releaseStatus: "up_to_date",
+        unreleasedCommitCount: 0,
+        latestRelease: makeRelease({ tagName: "v3.0.0", publishedAt: "2026-01-15T00:00:00.000Z" }),
+      }),
+      makeRepo({
+        name: "repo-empty",
+        releaseStatus: "no_releases",
+        unreleasedCommitCount: 5,
+        latestRelease: null,
+        latestPrerelease: null,
+      }),
+    ];
+
+    expect(
+      filterAndSortRepoReleases(repos, { statusFilter: "all", sortBy: "published" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual([
+      "repo-pre-pending",
+      "repo-current",
+      "repo-unreleased",
+      "repo-draft",
+      "repo-empty",
+    ]);
+
+    expect(
+      filterAndSortRepoReleases(repos, { statusFilter: "released", sortBy: "name" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual(["repo-current", "repo-draft", "repo-pre-pending", "repo-unreleased"]);
+
+    expect(
+      filterAndSortRepoReleases(repos, { statusFilter: "actionable", sortBy: "status" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual(["repo-draft", "repo-pre-pending", "repo-unreleased"]);
+
+    expect(
+      filterAndSortRepoReleases(repos, { statusFilter: "no_releases", sortBy: "name" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual(["repo-empty"]);
+
+    expect(
+      filterAndSortRepoReleases(repos, { statusFilter: "all", sortBy: "unreleased" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual([
+      "repo-unreleased",
+      "repo-empty",
+      "repo-draft",
+      "repo-current",
+      "repo-pre-pending",
+    ]);
+
+    // Tie-break multiple no_releases repos alphabetically without NaN comparator
+    const tiedEmpty = [
+      makeRepo({
+        name: "repo-z-empty",
+        releaseStatus: "no_releases",
+        latestRelease: null,
+        latestPrerelease: null,
+      }),
+      makeRepo({
+        name: "repo-a-empty",
+        releaseStatus: "no_releases",
+        latestRelease: null,
+        latestPrerelease: null,
+      }),
+    ];
+    expect(
+      filterAndSortRepoReleases(tiedEmpty, { statusFilter: "all", sortBy: "status" }).map(
+        (r) => r.name,
+      ),
+    ).toEqual(["repo-a-empty", "repo-z-empty"]);
+  });
+
+  it("matches release names, prerelease tags, and draft tags in filterRepos search", () => {
+    const repos = [
+      makeRepo({
+        name: "alpha-release",
+        latestRelease: makeRelease({ tagName: "v1.2.3", name: "Winter Refresh" }),
+      }),
+      makeRepo({
+        name: "beta-prerelease",
+        latestPrerelease: makeRelease({
+          tagName: "v4.0.0-alpha.7",
+          isPrerelease: true,
+          name: "Preview Build",
+        }),
+      }),
+      makeRepo({
+        name: "gamma-draft",
+        draftReleases: [makeRelease({ tagName: "v2.5.0-draft", isDraft: true })],
+      }),
+    ];
+
+    const baseOpts = {
+      groupId: null,
+      visibility: "all" as const,
+      showSnoozed: true,
+      showMuted: true,
+    };
+
+    expect(filterRepos(repos, { ...baseOpts, search: "winter refresh" }).map((r) => r.name)).toEqual(
+      ["alpha-release"],
+    );
+    expect(filterRepos(repos, { ...baseOpts, search: "v4.0.0-alpha.7" }).map((r) => r.name)).toEqual(
+      ["beta-prerelease"],
+    );
+    expect(filterRepos(repos, { ...baseOpts, search: "v2.5.0-draft" }).map((r) => r.name)).toEqual([
+      "gamma-draft",
+    ]);
   });
 });
