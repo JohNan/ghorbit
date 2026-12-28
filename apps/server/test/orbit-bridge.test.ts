@@ -317,12 +317,12 @@ describe("OrbitBridge", () => {
 
   it("parses GitHub owner and repo names from HTTPS and SSH remote URLs", () => {
     expect(
-      parseGitHubRepoFromRemoteUrl("https://github.com/JohNan/homeassistant-automations.git"),
+      parseGitHubRepoFromRemoteUrl("https://github.com/example-owner/example-automations.git"),
     ).toEqual({
-      owner: "JohNan",
-      repo: "homeassistant-automations",
-      ownerLower: "johnan",
-      repoLower: "homeassistant-automations",
+      owner: "example-owner",
+      repo: "example-automations",
+      ownerLower: "example-owner",
+      repoLower: "example-automations",
     });
 
     expect(
@@ -335,21 +335,21 @@ describe("OrbitBridge", () => {
     });
 
     expect(
-      parseGitHubRepoFromRemoteUrl("git@github.com:JohNan/kmp-terminal-emulator.git"),
+      parseGitHubRepoFromRemoteUrl("git@github.com:example-owner/terminal-app.git"),
     ).toEqual({
-      owner: "JohNan",
-      repo: "kmp-terminal-emulator",
-      ownerLower: "johnan",
-      repoLower: "kmp-terminal-emulator",
+      owner: "example-owner",
+      repo: "terminal-app",
+      ownerLower: "example-owner",
+      repoLower: "terminal-app",
     });
 
     expect(
-      parseGitHubRepoFromRemoteUrl("ssh://git@github.com/JohNan/toscale"),
+      parseGitHubRepoFromRemoteUrl("ssh://git@github.com/example-owner/infra-cli"),
     ).toEqual({
-      owner: "JohNan",
-      repo: "toscale",
-      ownerLower: "johnan",
-      repoLower: "toscale",
+      owner: "example-owner",
+      repo: "infra-cli",
+      ownerLower: "example-owner",
+      repoLower: "infra-cli",
     });
 
     expect(parseGitHubRepoFromRemoteUrl("https://gitlab.com/org/repo.git")).toBeNull();
@@ -364,7 +364,7 @@ describe("OrbitBridge", () => {
     fs.mkdirSync(haGitDir, { recursive: true });
     fs.writeFileSync(
       path.join(haGitDir, "config"),
-      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/JohNan/homeassistant-automations.git\n',
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/example-owner/example-automations.git\n',
       "utf8",
     );
 
@@ -418,16 +418,16 @@ describe("OrbitBridge", () => {
 
     await bridge.pollSessions();
 
-    expect(bridge.workspaceExists("homeassistant-automations")).toBe(true);
-    expect(bridge.getSessionsMap().get("homeassistant-automations")?.id).toBe("ha");
+    expect(bridge.workspaceExists("example-automations")).toBe(true);
+    expect(bridge.getSessionsMap().get("example-automations")?.id).toBe("ha");
 
     const result = await bridge.dispatch(
       {
-        repo: "homeassistant-automations",
+        repo: "example-automations",
         action: "custom",
         prompt: "Check automations",
       },
-      "JohNan",
+      "example-owner",
     );
 
     expect(receivedUrl).toContain("/ws?arg=ha&arg=agy&sync=1");
@@ -435,7 +435,7 @@ describe("OrbitBridge", () => {
     expect(receivedFrames[2]).toBe("0\r");
     expect(result.cloned).toBe(false);
     expect(result.orbitUrl).toBe("https://orbit.example.com/?workspace=ha");
-    expect(repo.listOrbitDispatches()[0]?.repoName).toBe("homeassistant-automations");
+    expect(repo.listOrbitDispatches()[0]?.repoName).toBe("example-automations");
   });
 
   it("waits for agy readiness on cold sessions before sending prompt and Enter separately", async () => {
