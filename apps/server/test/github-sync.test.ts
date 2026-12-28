@@ -195,6 +195,125 @@ describe("GitHubSyncService", () => {
     expect(service.getStatus().lastSuccessAt).not.toBeNull();
   });
 
+  it("continues with partial data when nested statusCheckRollup context nodes are forbidden", async () => {
+    const config: AppConfig = {
+      ghToken: "ghp_test_token",
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+    const warn = vi.fn();
+
+    const prRepo = {
+      ...makeRepoNode("delta"),
+      pullRequests: {
+        nodes: [
+          {
+            number: 12,
+            title: "Add feature",
+            body: null,
+            url: "https://github.com/octocat/delta/pull/12",
+            author: { login: "octocat" },
+            isDraft: false,
+            headRefName: "feat/test",
+            headRefOid: "def5678",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "APPROVED",
+            additions: 10,
+            deletions: 2,
+            changedFiles: 1,
+            createdAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+            comments: { totalCount: 0 },
+            labels: { nodes: [] },
+            commits: {
+              nodes: [
+                {
+                  commit: {
+                    statusCheckRollup: {
+                      state: "SUCCESS",
+                      contexts: { nodes: [null] },
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      },
+    };
+
+    const partialError = {
+      message: "Request failed due to following response errors",
+      data: {
+        viewer: {
+          login: "octocat",
+          repositories: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [prRepo],
+          },
+        },
+        rateLimit: { remaining: 4989, resetAt: "2026-12-01T01:00:00.000Z", cost: 1 },
+      },
+      errors: [
+        {
+          type: "FORBIDDEN",
+          path: [
+            "viewer",
+            "repositories",
+            "nodes",
+            0,
+            "pullRequests",
+            "nodes",
+            0,
+            "commits",
+            "nodes",
+            0,
+            "commit",
+            "statusCheckRollup",
+            "contexts",
+            "nodes",
+            0,
+          ],
+          message: "Resource not accessible by personal access token",
+        },
+      ],
+    };
+
+    const graphqlClient = vi.fn().mockRejectedValueOnce(partialError);
+    const restClient = {
+      repos: {
+        getContent: vi.fn().mockRejectedValue({ status: 404 }),
+        compareCommitsWithBasehead: vi.fn(),
+      },
+    } as unknown as Octokit;
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      graphqlClient,
+      restClient,
+      logger: { info: vi.fn(), warn, error: vi.fn() },
+    });
+
+    await service.syncAll();
+
+    expect(repo.countRepos()).toBe(1);
+    expect(repo.getRepoByName("delta")).not.toBeNull();
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(service.getStatus().lastError).toBeNull();
+    expect(service.getStatus().lastSuccessAt).not.toBeNull();
+  });
+
   it("fails sync on non-statusCheckRollup GraphQL forbidden errors", async () => {
     const config: AppConfig = {
       ghToken: "ghp_test_token",

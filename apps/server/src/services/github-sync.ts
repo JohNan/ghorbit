@@ -329,8 +329,7 @@ function extractRecoverablePartialData<T>(error: unknown): T | null {
     return (
       err.type === "FORBIDDEN" &&
       Array.isArray(err.path) &&
-      err.path.length > 0 &&
-      err.path[err.path.length - 1] === "statusCheckRollup"
+      err.path.includes("statusCheckRollup")
     );
   });
 
@@ -410,7 +409,7 @@ function mapRepoNode(node: GqlRepoNode): RepoSnapshot {
     .map((pr) => {
       const author = pr.author?.login ?? "ghost";
       const rollup = pr.commits.nodes?.[0]?.commit.statusCheckRollup ?? null;
-      const ciChecks: CiCheck[] = (rollup?.contexts.nodes ?? [])
+      const ciChecks: CiCheck[] = (rollup?.contexts?.nodes ?? [])
         .filter((ctx): ctx is GqlStatusContextNode => ctx !== null)
         .map((ctx) => {
           if (ctx.context !== undefined) {
