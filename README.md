@@ -19,14 +19,14 @@
 
 Built as a TypeScript monorepo on Node.js 24, Hono, React 19, and built-in `node:sqlite`.
 
-## The Use Case It Solves
+## Why This Exists
 
-Maintaining multiple repositories in GitHub's native UI forces constant tab-switching, misses stale release state, and makes routine triage slow:
+GitHub's web UI is great right up until you maintain 15+ repositories and Sunday morning triage turns into 37 browser tabs, a Dependabot cookie-clicker marathon, and discovering a `v1.4.0` draft release you meant to publish "right after lunch" three months ago.
 
-- **Multi-repo maintainer triage**: Aggregates review requests, failing CI checks, open issues, and pending release work across every synced repository into a single prioritized feed.
-- **Dependabot PR pileups**: Groups green Dependabot pull requests across repositories for batch status verification and squash-merging instead of opening dozens of PR tabs.
-- **4-state release visibility**: Surfaces repositories across **unreleased commits**, **drafts**, **prereleases pending stable**, and **published** releases with commit comparison at a glance.
-- **1-click AI agent handoff to [Orbit](https://johnan.github.io/orbit/)**: Hands issues, PRs, and repositories directly to [Orbit](https://johnan.github.io/orbit/) ([agy-web-ui](https://github.com/JohNan/orbit)) sessions with repository context ready, eliminating manual cloning and context switching.
+- **One triage feed instead of 30 tabs**: Pulls review-requested PRs, red CI runs, open issues, and overdue releases from every synced repo into a single prioritized queue (complete with snooze for PRs you're strategically ignoring until upstream wakes up).
+- **Dependabot bulk therapy**: Groups bot PRs by repo and lets you verify and squash-merge every green, conflict-free bump in one shot instead of clicking *Squash and merge* 42 times like it's a side quest.
+- **No more fossilized releases**: Tracks every repo across **unreleased commits**, **drafts**, **pre-releases waiting to grow up into stable**, and **published** releases—with commit diffs right next to the publish button.
+- **1-click chore delegation to [Orbit](https://johnan.github.io/orbit/)**: Sends PR reviews, merge conflicts, and issues straight to an [Orbit](https://johnan.github.io/orbit/) ([agy-web-ui](https://github.com/JohNan/orbit)) AI agent session—auto-cloning missing repos on demand so you can stop playing copy-paste middleman between GitHub and your terminal.
 
 ## Key Features
 
