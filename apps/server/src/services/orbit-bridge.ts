@@ -51,6 +51,20 @@ export function buildOrbitPrompt(req: OrbitDispatchRequest): string {
       const titlePart = req.targetTitle ? ` — ${req.targetTitle}` : "";
       return `/review PR #${req.targetNumber}${urlPart}${titlePart}`;
     }
+    case "resolve_conflicts": {
+      if (!req.targetNumber) {
+        throw new HttpError(400, "targetNumber is required for resolve_conflicts");
+      }
+      const branchPart =
+        req.headRefName && req.baseRefName
+          ? ` (\`${req.headRefName}\` -> \`${req.baseRefName}\`)`
+          : req.headRefName
+            ? ` (branch \`${req.headRefName}\`)`
+            : "";
+      const titlePart = req.targetTitle ? ` — ${req.targetTitle}` : "";
+      const urlPart = req.targetUrl ? ` (${req.targetUrl})` : "";
+      return `Resolve merge conflicts on PR #${req.targetNumber}${branchPart}${titlePart}${urlPart}. Fetch the latest base and PR branches, resolve all merge conflicts cleanly while preserving both the PR's intent and upstream changes, verify with the repository's lint/typecheck/tests, and push the updated branch to update the PR.`;
+    }
     case "dependabot_pr": {
       if (!req.targetNumber) {
         throw new HttpError(400, "targetNumber is required for dependabot_pr");

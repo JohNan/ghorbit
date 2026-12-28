@@ -134,6 +134,118 @@ describe("OrbitBridge", () => {
     ).toBe("Edited /review prompt with extra focus on security");
   });
 
+  it("builds resolve_conflicts prompts with branches, fallbacks, validation, and override", () => {
+    const fullPrompt = buildOrbitPrompt({
+      repo: "sample-web-app",
+      action: "resolve_conflicts",
+      targetType: "pr",
+      targetNumber: 14,
+      headRefName: "feat/conflict",
+      baseRefName: "main",
+      targetTitle: "Refactor parser",
+      targetUrl: "https://github.com/octocat/sample-web-app/pull/14",
+    });
+    expect(fullPrompt).toContain("PR #14");
+    expect(fullPrompt).toContain("`feat/conflict` -> `main`");
+    expect(fullPrompt).toContain("Refactor parser");
+    expect(fullPrompt).toContain("(https://github.com/octocat/sample-web-app/pull/14)");
+    expect(fullPrompt).toContain("resolve all merge conflicts cleanly");
+    expect(fullPrompt).not.toContain("\n");
+
+    const fallbackPrompt = buildOrbitPrompt({
+      repo: "sample-web-app",
+      action: "resolve_conflicts",
+      targetType: "pr",
+      targetNumber: 14,
+    });
+    expect(fallbackPrompt).toBe(
+      "Resolve merge conflicts on PR #14. Fetch the latest base and PR branches, resolve all merge conflicts cleanly while preserving both the PR's intent and upstream changes, verify with the repository's lint/typecheck/tests, and push the updated branch to update the PR.",
+    );
+    expect(fallbackPrompt).not.toContain("\n");
+    expect(fallbackPrompt).not.toContain("undefined");
+    expect(fallbackPrompt).not.toContain("()");
+
+    try {
+      buildOrbitPrompt({
+        repo: "sample-web-app",
+        action: "resolve_conflicts",
+        targetType: "pr",
+      });
+      expect.unreachable("Expected buildOrbitPrompt to throw for missing targetNumber");
+    } catch (error) {
+      expect(error).toMatchObject({ status: 400 });
+    }
+
+    expect(
+      buildOrbitPrompt({
+        repo: "sample-web-app",
+        action: "resolve_conflicts",
+        targetType: "pr",
+        targetNumber: 14,
+        prompt: "  Rebase onto main and keep parser API intact  ",
+      }),
+    ).toBe("Rebase onto main and keep parser API intact");
+  });
+
+  it("dispatches resolve_conflicts prompt over WebSocket and persists action record", async () => {
+    const receivedFrames: string[] = [];
+
+    const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    servers.push(wss);
+
+    await new Promise<void>((resolve) => wss.once("listening", () => resolve()));
+    const address = wss.address() as AddressInfo;
+
+    wss.on("connection", (ws) => {
+      ws.on("message", (data) => {
+        receivedFrames.push(data.toString("utf8"));
+        if (receivedFrames.length === 1) {
+          ws.send("1ready");
+        }
+      });
+    });
+
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-orbit-"));
+    tempDirs.push(workspaceDir);
+    fs.mkdirSync(path.join(workspaceDir, "sample-web-app"));
+
+    const { bridge, repo } = setupBridge({
+      orbitApiUrl: `http://127.0.0.1:${address.port}`,
+      orbitPublicUrl: "https://orbit.example.com",
+      workspaceDir,
+    });
+
+    const result = await bridge.dispatch(
+      {
+        repo: "sample-web-app",
+        action: "resolve_conflicts",
+        targetType: "pr",
+        targetNumber: 14,
+        headRefName: "feat/conflict",
+        baseRefName: "main",
+        targetTitle: "Refactor parser",
+      },
+      "octocat",
+    );
+
+    expect(receivedFrames[1]?.startsWith("0")).toBe(true);
+    expect(receivedFrames[1]?.endsWith("\r")).toBe(true);
+    expect(receivedFrames[1]).toContain("Resolve merge conflicts on PR #14");
+    expect(receivedFrames[1]).toContain("`feat/conflict` -> `main`");
+    expect(receivedFrames[1]).toContain("Refactor parser");
+
+    expect(result.dispatch.action).toBe("resolve_conflicts");
+    const persisted = repo.listOrbitDispatches();
+    expect(persisted).toHaveLength(1);
+    expect(persisted[0]).toMatchObject({
+      repoName: "sample-web-app",
+      targetType: "pr",
+      targetNumber: 14,
+      action: "resolve_conflicts",
+      status: "sent",
+    });
+  });
+
   it("sends tty subprotocol, handshake JSON, and '0'-prefixed prompt frame over WebSocket", async () => {
     const receivedFrames: string[] = [];
     let receivedProtocol: string | undefined;

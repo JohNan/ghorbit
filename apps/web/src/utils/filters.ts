@@ -263,14 +263,30 @@ export function buildDefaultOrbitPrompt(params: {
   repoName: string;
   targetNumber?: number;
   targetTitle?: string;
+  targetUrl?: string;
+  headRefName?: string;
+  baseRefName?: string;
 }): string {
-  const { action, repoName, targetNumber, targetTitle } = params;
+  const { action, repoName, targetNumber, targetTitle, targetUrl, headRefName, baseRefName } =
+    params;
   const suffix = targetTitle ? ` ("${targetTitle}")` : "";
   switch (action) {
     case "review_pr":
       return targetNumber
         ? `/review PR #${targetNumber} in ${repoName}${suffix}`
         : `/review open pull requests in ${repoName}`;
+    case "resolve_conflicts": {
+      const branchPart =
+        headRefName && baseRefName
+          ? ` (\`${headRefName}\` -> \`${baseRefName}\`)`
+          : headRefName
+            ? ` (\`${headRefName}\`)`
+            : "";
+      const urlPart = targetUrl ? ` (${targetUrl})` : "";
+      return targetNumber
+        ? `Resolve merge conflicts on PR #${targetNumber} in ${repoName}${branchPart}${suffix}${urlPart}. Fetch the latest base and PR branches, resolve all merge conflicts cleanly while preserving both the PR's intent and upstream changes, run tests/checks to verify, and push the updated branch.`
+        : `Check open pull requests in ${repoName} for merge conflicts, resolve them cleanly, verify with tests, and push the updated branches.`;
+    }
     case "dependabot_pr":
       return targetNumber
         ? `/dependabot ${repoName}#${targetNumber}${suffix}`
