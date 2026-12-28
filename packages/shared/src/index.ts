@@ -16,6 +16,13 @@ export const WorkflowFileSchema = z
   .max(120)
   .regex(WORKFLOW_FILE_REGEX, "Invalid workflow filename");
 
+export const GitRefNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(255)
+  .regex(/^[^\r\n\0]+$/, "Invalid branch reference");
+
 export const MergeMethodSchema = z.enum(["squash", "merge", "rebase"]);
 export type MergeMethod = z.infer<typeof MergeMethodSchema>;
 
@@ -319,6 +326,7 @@ export type HealthResponse = z.infer<typeof HealthResponseSchema>;
 
 export const OrbitDispatchActionSchema = z.enum([
   "review_pr",
+  "resolve_conflicts",
   "dependabot_pr",
   "fix_issue",
   "custom",
@@ -415,6 +423,8 @@ export const OrbitDispatchRequestSchema = z.object({
   targetNumber: z.number().int().positive().optional(),
   targetTitle: z.string().max(512).optional(),
   targetUrl: z.string().max(1024).optional(),
+  headRefName: GitRefNameSchema.optional(),
+  baseRefName: GitRefNameSchema.optional(),
   prompt: z.string().trim().min(1).max(8000).optional(),
 });
 export type OrbitDispatchRequest = z.infer<typeof OrbitDispatchRequestSchema>;

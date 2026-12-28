@@ -84,7 +84,7 @@ describe("createApp", () => {
       releases: [],
     });
 
-    return { app, repo };
+    return { app, repo, orbitBridge };
   }
 
   it("serves health, queue, repos, and groups endpoints", async () => {
@@ -169,6 +169,70 @@ describe("createApp", () => {
       }),
     });
     expect(res.status).toBe(503);
+  });
+
+  it("validates branch refs and dispatches resolve_conflicts requests to OrbitBridge", async () => {
+    const { app, orbitBridge } = setup({ orbitApiUrl: "http://127.0.0.1:7681" });
+    const dispatchSpy = vi.spyOn(orbitBridge, "dispatch").mockResolvedValue({
+      dispatch: {
+        id: 1,
+        repoName: "sample-ha-integration",
+        targetType: "pr",
+        targetNumber: 4,
+        action: "resolve_conflicts",
+        prompt: "Resolve merge conflicts on PR #4",
+        cloned: false,
+        status: "sent",
+        error: null,
+        orbitUrl: null,
+        createdAt: "2026-01-10T00:00:00.000Z",
+      },
+      cloned: false,
+      orbitUrl: null,
+    });
+
+    const okRes = await app.request("/api/orbit/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo: "sample-ha-integration",
+        action: "resolve_conflicts",
+        targetType: "pr",
+        targetNumber: 4,
+        headRefName: "feat/fix",
+        baseRefName: "main",
+      }),
+    });
+    expect(okRes.status).toBe(200);
+    expect(dispatchSpy).toHaveBeenCalledTimes(1);
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      {
+        repo: "sample-ha-integration",
+        action: "resolve_conflicts",
+        targetType: "pr",
+        targetNumber: 4,
+        headRefName: "feat/fix",
+        baseRefName: "main",
+      },
+      "octocat",
+    );
+
+    dispatchSpy.mockClear();
+
+    const badRes = await app.request("/api/orbit/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        repo: "sample-ha-integration",
+        action: "resolve_conflicts",
+        targetType: "pr",
+        targetNumber: 4,
+        headRefName: "feat/fix\nwhoami",
+        baseRefName: "main",
+      }),
+    });
+    expect(badRes.status).toBe(400);
+    expect(dispatchSpy).not.toHaveBeenCalled();
   });
 
   it("validates repo names and rejects unsafe input with 400", async () => {

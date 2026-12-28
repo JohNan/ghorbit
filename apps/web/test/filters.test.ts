@@ -289,6 +289,38 @@ describe("filters & formatting utilities", () => {
         targetNumber: 99,
       }),
     ).toContain("/dependabot sample-web-app#99");
+
+    const conflictWithAll = buildDefaultOrbitPrompt({
+      action: "resolve_conflicts",
+      repoName: "sample-web-app",
+      targetNumber: 55,
+      targetTitle: "Upgrade router",
+      targetUrl: "https://github.com/octocat/sample-web-app/pull/55",
+      headRefName: "feat/router-v2",
+      baseRefName: "main",
+    });
+    expect(conflictWithAll).toBe(
+      `Resolve merge conflicts on PR #55 in sample-web-app (\`feat/router-v2\` -> \`main\`) ("Upgrade router") (https://github.com/octocat/sample-web-app/pull/55). Fetch the latest base and PR branches, resolve all merge conflicts cleanly while preserving both the PR's intent and upstream changes, run tests/checks to verify, and push the updated branch.`,
+    );
+    expect(conflictWithAll).not.toContain("\n");
+
+    const conflictNumberOnly = buildDefaultOrbitPrompt({
+      action: "resolve_conflicts",
+      repoName: "sample-web-app",
+      targetNumber: 55,
+    });
+    expect(conflictNumberOnly).toBe(
+      `Resolve merge conflicts on PR #55 in sample-web-app. Fetch the latest base and PR branches, resolve all merge conflicts cleanly while preserving both the PR's intent and upstream changes, run tests/checks to verify, and push the updated branch.`,
+    );
+    expect(conflictNumberOnly).not.toContain("\n");
+
+    const conflictRepoFallback = buildDefaultOrbitPrompt({
+      action: "resolve_conflicts",
+      repoName: "sample-web-app",
+    });
+    expect(conflictRepoFallback).toBe(
+      "Check open pull requests in sample-web-app for merge conflicts, resolve them cleanly, verify with tests, and push the updated branches.",
+    );
   });
 
   it("parses labels, validates hex colors, and detects active filters", () => {
