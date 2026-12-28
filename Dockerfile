@@ -1,12 +1,12 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24.15.0-slim AS builder
+FROM node:26.15.1-slim AS builder
 
 ENV PNPM_HOME=/pnpm
 ENV PATH="${PNPM_HOME}:${PATH}"
 ENV CI=true
 
-RUN corepack enable && corepack prepare pnpm@10.30.3 --activate
+RUN npm install -g pnpm@10.30.3
 
 WORKDIR /app
 
@@ -25,7 +25,7 @@ COPY apps/web ./apps/web
 
 RUN pnpm run build && pnpm install --prod --frozen-lockfile --offline
 
-FROM node:24.15.0-slim AS runtime
+FROM node:26.15.1-slim AS runtime
 
 RUN apt-get update \
   && apt-get install -y --no-install-recommends git ca-certificates \
