@@ -4,7 +4,7 @@ layout: home
 hero:
   name: "ghOrbit"
   text: "GitHub Operations Command Center"
-  tagline: "Self-hosted single-pane triage for pull requests, Dependabot bulk merges, releases, workflow_dispatch pipelines, and optional Orbit AI agent dispatch."
+  tagline: "One self-hosted tab for PR triage, Dependabot bulk merges, forgotten releases, workflow_dispatch forms, and optional Orbit AI agent handoffs."
   image:
     src: /logo.svg
     alt: ghOrbit Logo
@@ -50,14 +50,14 @@ features:
 
 ## Why ghOrbit?
 
-Maintaining dozens of repositories through GitHub's standard web UI means opening tab after tab just to check which PRs are green, which Dependabot bumps are ready to merge, which repos have unreleased commits or draft releases, and which CI runs failed.
+GitHub's web UI works nicely when you have two repositories. When you have twenty, "just checking on things" turns into an archaeological dig across dozens of browser tabs—hunting for which CI broke, which Dependabot bumps are actually green, and which repos have been sitting on 14 unreleased commits since last month.
 
-**ghOrbit** collapses that multi-repo loop into a single fast, installable PWA backed by a local SQLite cache:
+**ghOrbit** replaces the tab safari with one fast, installable PWA backed by a local SQLite cache:
 
-1. **Triage by action, not by repo** — Open `/` and immediately see what is ready to merge, broken, ready to release, or waiting on an issue response.
-2. **Clear bot noise safely** — Group Dependabot PRs per repo and batch-merge only non-draft, green-CI, conflict-free updates with one click.
-3. **Never miss a release** — Track unreleased commits, draft releases, and pre-releases awaiting promotion across your entire portfolio, and trigger parameterized GitHub Actions workflows without leaving the drawer.
-4. **Stay standalone or pair with Orbit** — Run ghOrbit completely standalone against GitHub, or connect it to [Orbit](https://johnan.github.io/orbit/) to hand off reviews, conflict resolution, and issue fixes directly to an AI coding agent.
+1. **Triage by what's on fire, not by repo** — Open `/` and immediately see what's ready to merge, what broke CI, what's ready to ship, and what can safely be snoozed until someone else replies.
+2. **End the Dependabot clicker game** — Group bot PRs per repo and batch-merge only the non-draft, green-CI, conflict-free bumps in one click—without turning your mouse into a repetitive-strain hazard.
+3. **Rescue forgotten releases** — Spot unreleased commits, dusty draft releases, and pre-releases waiting for promotion across every repo, and fire off typed `workflow_dispatch` pipelines without hunting through six *Actions* tabs.
+4. **Fly solo or delegate to Orbit** — Run ghOrbit completely standalone against GitHub, or pair it with [Orbit](https://johnan.github.io/orbit/) to toss PR reviews, merge conflicts, and issue fixes straight to an AI coding agent.
 
 <div class="terminal-window">
   <div class="terminal-header">

@@ -8,19 +8,19 @@ It runs as a lightweight Node.js + SQLite container bound to localhost (or behin
 
 ## The Multi-Repo Maintainer Problem
 
-GitHub's native web interface is built around viewing one repository at a time. When you maintain 10–50+ personal, Home Assistant, mobile, web, and tooling repositories, daily upkeep turns into repetitive tab-hopping:
+GitHub's web UI was designed under the charming assumption that you work on one repository at a time. Once you accumulate 10–50+ personal projects, Home Assistant integrations, mobile apps, and "quick weekend tools" that somehow have users, routine upkeep becomes a full-time tab-wrangling job:
 
-- **PR triage fragmentation**: GitHub's global `/pulls` list mixes human PRs, draft PRs, failing PRs, and dozens of Dependabot bumps without CI rollup badges, conflict markers, or allowed merge method controls.
-- **Dependabot fatigue**: Reviewing and merging green dependency bumps across 15 repositories requires opening every repository individually, checking status checks, and clicking merge over and over.
-- **Silent release drift**: Repositories accumulate commits on `main`, linger with unpublished draft releases, or sit on a pre-release waiting to be promoted to stable—none of which show up in a unified cross-repo dashboard.
-- **Slow workflow dispatch**: Triggering a `workflow_dispatch` release pipeline requires navigating to *Actions → Workflow → Run workflow* inside each repo separately.
-- **No snooze or unread signal**: Leaving a PR open intentionally while waiting on an upstream fix keeps cluttering your inbox with no lightweight "hide until next remote update" control.
+- **The `/pulls` junk drawer**: GitHub's global `/pulls` list dumps real human PRs, half-baked drafts, failing builds, and a small army of Dependabot bumps into one flat list—no CI rollup badges, no conflict warnings, and no clue which merge methods a repo even allows.
+- **Dependabot as a lifestyle**: Merging green patch bumps across 15 repositories means opening 15 tabs, waiting for status checks to load, and clicking *Squash and merge* until you question your career choices.
+- **Release amnesia**: Commits quietly pile up on `main`, draft releases collect dust for months, and `v2.0.0-beta.1` stays a "temporary" pre-release forever because GitHub never shows cross-repo release state in one place.
+- **Workflow dispatch gymnastics**: Running a `workflow_dispatch` release job means clicking *Actions → pick workflow → Run workflow → fill inputs* in every repo like a human shell script.
+- **Guilt-inducing open tabs**: Intentionally leaving a PR open while waiting on an upstream fix means staring at it in your queue every day because GitHub has no "wake me up when something actually changes" button.
 
 ## Who Is ghOrbit For?
 
-- **Solo & indie maintainers** managing a portfolio of open-source and private repositories (public/private visibility filtering is built in).
-- **Platform & tooling engineers** who need quick cross-repo release visibility and typed `workflow_dispatch` forms.
-- **[Orbit](https://johnan.github.io/orbit/) operators** who want one-click handoffs from a failing PR, merge conflict, Dependabot update, or GitHub issue directly into a running or freshly cloned `agy` workspace.
+- **Serial repo creators & indie maintainers** juggling a sprawling mix of public open-source repos and private side projects (with built-in public/private filtering so nobody has to see your unfinished experiments).
+- **Platform & tooling engineers** who want cross-repo release visibility and auto-generated `workflow_dispatch` forms without maintaining a spreadsheet of repo links.
+- **[Orbit](https://johnan.github.io/orbit/) users** who would rather click one button to throw a merge conflict, failing Dependabot bump, or bug report at an `agy` agent workspace than manually `git clone` and copy-paste context.
 
 ## Standalone vs. Orbit-Paired Workflows
 
