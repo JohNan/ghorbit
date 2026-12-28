@@ -33,3 +33,15 @@ run = "pnpm run audit"
 [tasks.check]
 description = "Run lint, typecheck, test, build, and dependency audit"
 depends = ["lint", "typecheck", "test", "build", "audit"]
+
+[tasks."docs:install"]
+description = "Install VitePress documentation dependencies"
+run = "pnpm --dir docs install --ignore-workspace --frozen-lockfile"
+
+[tasks."docs:dev"]
+description = "Run VitePress documentation dev server"
+run = "pnpm --dir docs run dev"
+
+[tasks."docs:build"]
+description = "Build VitePress documentation site"
+run = "pnpm --dir docs run build"

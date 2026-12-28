@@ -1,0 +1,121 @@
+# Configuration & API Reference
+
+Complete reference for environment variables, GitHub PAT permissions, Docker runtime contract, and the REST API exposed by `@ghorbit/server`.
+
+## Environment Variables (`.env`)
+
+All values are validated at startup via Zod in `apps/server/src/config.ts`.
+
+| Variable | Required | Default | Description |
+| -------- | -------- | ------- | ----------- |
+| `GH_TOKEN` | Yes (for sync/actions) | *(empty)* | GitHub fine-grained PAT. Store only in `.env` with `chmod 600 .env`. |
+| `GH_OWNER` | No | *(auto)* | Target GitHub user or org login. Auto-detected from `GH_TOKEN` if unset. |
+| `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` in Compose (or server listen port locally). |
+| `GHORBIT_HOST` | No | `0.0.0.0` | Listen address inside server/container. Pinned to `0.0.0.0` in Compose. |
+| `GHORBIT_DATA_DIR` | No | `./data` | Directory holding `ghorbit.db`. Pinned to `/data` inside Docker. |
+| `WORKSPACE_DIR` | No | `/workspace` (`~/projects` in `.env.example`) | Shared workspace root for Orbit session matching and auto-cloning. Pinned to `/workspace` inside Docker. |
+| `SYNC_INTERVAL_MS` | No | `180000` | Background GitHub sync interval in ms. Schema minimum: `30000` (`60000`+ recommended). |
+| `GHORBIT_AUTH_TOKEN` | No | *(empty)* | Optional bearer token required on `/api/*` (except `/api/health` and `OPTIONS`). |
+| `GHORBIT_CORS_ORIGIN` | No | *(empty)* | Comma-separated allowed CORS origins (`http://` or `https://`). Empty = same-origin only; `*` is ignored. |
+| `ORBIT_API_URL` | No | *(empty)* | Internal Orbit API URL reachable from `ghorbit` (e.g., `http://backend:7681`). Empty disables Orbit integration. |
+| `ORBIT_PUBLIC_URL` | No | *(empty)* | Browser-reachable HTTPS Orbit URL for "Open in Orbit" deep links. |
+| `ORBIT_AUTH_TOKEN` | No | *(empty)* | Bearer token sent to Orbit REST and WebSocket endpoints if Orbit enforces auth. |
+| `ORBIT_POLL_INTERVAL_MS` | No | `15000` | Interval in ms for polling Orbit `/api/sessions`. Schema minimum: `5000`. |
+| `STATIC_DIR` | No | *(empty)* | Built web SPA directory served by Hono. Set to `/app/public` in `Dockerfile`. |
+
+::: tip Compose Path Pinning
+`docker-compose.yml` explicitly sets `GHORBIT_DATA_DIR: /data`, `WORKSPACE_DIR: /workspace`, `GHORBIT_PORT: "3000"`, and `GHORBIT_HOST: "0.0.0.0"` under `environment:` so host paths from `.env` are used solely for volume mounts and host port mapping.
+:::
+
+## Fine-Grained GitHub PAT Scope Checklist
+
+- [x] **Metadata**: Read-only
+- [x] **Contents**: Read & Write
+- [x] **Pull requests**: Read & Write
+- [x] **Issues**: Read & Write
+- [x] **Actions**: Read & Write
+- [ ] **Administration / Secrets / Variables / Webhooks / Deployments / Org permissions**: Leave **disabled**
+
+## Docker Container Contract
+
+| Property | Value |
+| -------- | ----- |
+| Base image | `node:24.15.0-slim` (multi-stage; `git` + `ca-certificates` in runtime) |
+| Runtime user | `node` (`1000:1000`) |
+| Host binding | `127.0.0.1:${GHORBIT_PORT:-3000}:3000` |
+| Volumes | `${GHORBIT_DATA_DIR:-./data}:/data`, `${WORKSPACE_DIR:-~/projects}:/workspace` |
+| Hardening | `read_only: true`, `cap_drop: [ALL]`, `security_opt: ["no-new-privileges:true"]`, `tmpfs: ["/tmp:rw,noexec,nosuid,size=64m"]` |
+| Extra hosts | `host.docker.internal:host-gateway` |
+| Healthcheck | `GET http://127.0.0.1:3000/api/health` (interval `30s`, timeout `5s`, retries `3`) |
+| Static assets | `/app/public` |
+
+## REST API Reference
+
+When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/health` require `Authorization: Bearer <GHORBIT_AUTH_TOKEN>`. Errors return JSON `{ "error": "..." }` with secrets redacted.
+
+### Health & Sync
+
+| Method | Path | Description |
+| ------ | ---- | ----------- |
+| `GET` | `/api/health` | Returns `{ ok, version, sync, orbitEnabled, orbitConnected, dbRepos }`. Always exempt from bearer auth. |
+| `POST` | `/api/sync` | Runs a full GitHub sync across all tracked repositories. Returns `503` if `GH_TOKEN` is unset. |
+| `POST` | `/api/sync/:repo` | Syncs a single repository by name. |
+
+### Queue, Repositories & Groups
+
+| Method | Path | Query / Body | Description |
+| ------ | ---- | ------------ | ----------- |
+| `GET` | `/api/queue` | `groupId`, `visibility` (`all`/`public`/`private`), `search`, `includeSnoozed` (`true`/`false`) | Returns the 5 Action Queue buckets, groups, counts, sync status, and Orbit connectivity. |
+| `GET` | `/api/repos` | `groupId`, `visibility`, `search`, `includeMuted` (`true`/`false`) | Lists portfolio repositories with Orbit session and release summaries. |
+| `GET` | `/api/repos/:repo` | — | Returns full detail for one repository (`repo`, `pullRequests`, `issues`, `releases`, Orbit state). |
+| `PATCH` | `/api/repos/:repo/settings` | `{ muted?, pinned?, groupIds? }` | Updates mute/pin flags or manual group assignments (max 20 group IDs). |
+| `GET` | `/api/groups` | — | Lists all custom groups with repo counts. |
+| `POST` | `/api/groups` | `{ id, name, color?, sortOrder? }` | Creates a group (`id` matches `^[a-z0-9][a-z0-9_-]{0,47}$`, hex color default `#6366f1`). Returns `201`. |
+| `PATCH` | `/api/groups/:id` | `{ name?, color?, sortOrder? }` | Updates group metadata. |
+| `DELETE` | `/api/groups/:id` | — | Deletes a group and cascades its assignments. |
+
+### Pull Requests & Dependabot
+
+| Method | Path | Body | Description |
+| ------ | ---- | ---- | ----------- |
+| `POST` | `/api/repos/:repo/prs/:number/merge` | `{ method?, commitTitle?, deleteBranch? }` | Merges a PR (`squash`, `merge`, or `rebase`). |
+| `POST` | `/api/repos/:repo/prs/:number/update-branch` | — | Updates PR branch from its base branch. |
+| `POST` | `/api/repos/:repo/prs/:number/rerun-ci` | — | Reruns failed CI workflow runs for the PR; returns `{ ok, rerunCount }`. |
+| `POST` | `/api/repos/:repo/prs/:number/approve` | `{ body? }` | Submits an approving review on the PR. |
+| `POST` | `/api/repos/:repo/prs/:number/comment` | `{ body }` | Posts a comment on the PR (max 65,536 chars). |
+| `POST` | `/api/repos/:repo/prs/:number/close` | — | Closes the PR without merging. |
+| `POST` | `/api/dependabot/bulk-merge` | `{ items: [{ repo, number, method? }] }` | Batch-merges 1–100 Dependabot PRs; returns `{ results }` with per-PR success or error. |
+
+### Issues
+
+| Method | Path | Body | Description |
+| ------ | ---- | ---- | ----------- |
+| `POST` | `/api/repos/:repo/issues/:number/close` | — | Closes an issue. |
+| `POST` | `/api/repos/:repo/issues/:number/reopen` | — | Reopens a closed issue. |
+| `POST` | `/api/repos/:repo/issues/:number/comment` | `{ body }` | Posts a comment on an issue (max 65,536 chars). |
+| `PUT` | `/api/repos/:repo/issues/:number/labels` | `{ labels: string[] }` | Replaces labels on an issue (up to 50 labels, max 50 chars each). |
+
+### Releases & Workflows
+
+| Method | Path | Body | Description |
+| ------ | ---- | ---- | ----------- |
+| `POST` | `/api/repos/:repo/releases` | `{ tagName, targetCommitish?, name?, body?, draft?, prerelease?, generateReleaseNotes? }` | Creates a new draft, pre-release, or published release. Returns `201`. |
+| `PATCH` | `/api/repos/:repo/releases/:id` | `{ tagName?, targetCommitish?, name?, body?, draft?, prerelease? }` | Updates, publishes, or promotes an existing release. |
+| `POST` | `/api/repos/:repo/workflows/:file/dispatch` | `{ ref?, inputs? }` | Dispatches a `workflow_dispatch` workflow (`ref` defaults to `"main"`). |
+| `GET` | `/api/repos/:repo/workflows/:file/runs` | — | Lists recent workflow runs for the specified workflow file. |
+
+### Orbit Integration
+
+| Method | Path | Query / Body | Description |
+| ------ | ---- | ------------ | ----------- |
+| `GET` | `/api/orbit/sessions` | — | Returns `{ orbitEnabled, orbitConnected, sessions }`. |
+| `GET` | `/api/orbit/dispatches` | `limit` (default `30`) | Lists recent Orbit dispatch audit records. |
+| `POST` | `/api/orbit/dispatch` | `{ repo, action, targetType?, targetNumber?, targetTitle?, targetUrl?, headRefName?, baseRefName?, prompt? }` | Auto-clones if missing and sends prompt over Orbit WebSocket TTY framing. Returns `503` if `ORBIT_API_URL` is unset. |
+
+### Triage State (Snooze & Unread)
+
+| Method | Path | Body | Description |
+| ------ | ---- | ---- | ----------- |
+| `POST` | `/api/triage/snooze` | `{ targetType, targetKey, until?, untilActivity? }` | Snoozes a `pr`, `issue`, or `release` target key until an ISO datetime or next remote update. At least one of `until` or `untilActivity` is required. |
+| `DELETE` | `/api/triage/snooze` | `{ targetType, targetKey }` | Clears snooze state for the target. |
+| `POST` | `/api/triage/mark-seen` | — | Updates global `lastSeenAt` timestamp and returns `{ ok, lastSeenAt }`. |
