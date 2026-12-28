@@ -1,3 +1,4 @@
+import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -10,6 +11,8 @@ import { GhorbitRepository } from "../src/db/repository.js";
 import {
   buildOrbitPrompt,
   OrbitBridge,
+  type OrbitBridgeTimings,
+  parseGitHubRepoFromRemoteUrl,
   resolveSafeWorkspacePath,
 } from "../src/services/orbit-bridge.js";
 
@@ -31,8 +34,13 @@ describe("OrbitBridge", () => {
   const tempDirs: string[] = [];
   const dbs: Array<{ close: () => void }> = [];
 
+  const httpServers: http.Server[] = [];
+
   afterEach(async () => {
     for (const server of servers.splice(0)) {
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+    for (const server of httpServers.splice(0)) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
     for (const dir of tempDirs.splice(0)) {
@@ -43,11 +51,11 @@ describe("OrbitBridge", () => {
     }
   });
 
-  function setupBridge(configOverrides: Partial<AppConfig> = {}) {
+  function setupBridge(configOverrides: Partial<AppConfig> = {}, timings?: OrbitBridgeTimings) {
     const db = openDatabase(":memory:");
     dbs.push(db);
     const repo = new GhorbitRepository(db);
-    const bridge = new OrbitBridge({ config: makeConfig(configOverrides), repo });
+    const bridge = new OrbitBridge({ config: makeConfig(configOverrides), repo, timings });
     return { bridge, repo };
   }
 
@@ -229,10 +237,11 @@ describe("OrbitBridge", () => {
     );
 
     expect(receivedFrames[1]?.startsWith("0")).toBe(true);
-    expect(receivedFrames[1]?.endsWith("\r")).toBe(true);
+    expect(receivedFrames[1]?.endsWith("\r")).toBe(false);
     expect(receivedFrames[1]).toContain("Resolve merge conflicts on PR #14");
     expect(receivedFrames[1]).toContain("`feat/conflict` -> `main`");
     expect(receivedFrames[1]).toContain("Refactor parser");
+    expect(receivedFrames[2]).toBe("0\r");
 
     expect(result.dispatch.action).toBe("resolve_conflicts");
     const persisted = repo.listOrbitDispatches();
@@ -296,11 +305,193 @@ describe("OrbitBridge", () => {
     expect(receivedUrl).toContain("/ws?arg=sample-web-app&arg=agy&sync=1");
     expect(receivedAuth).toBe("Bearer orbit-secret");
     expect(receivedFrames[0]).toBe(JSON.stringify({ columns: 120, rows: 40, sync: true }));
-    expect(receivedFrames[1]).toBe("0/dependabot 9\r");
+    expect(receivedFrames[1]).toBe("0/dependabot 9");
+    expect(receivedFrames[2]).toBe("0\r");
 
     expect(result.cloned).toBe(false);
     expect(result.orbitUrl).toBe("https://orbit.example.com");
     expect(result.dispatch.status).toBe("sent");
     expect(repo.listOrbitDispatches()).toHaveLength(1);
+  });
+
+  it("parses GitHub owner and repo names from HTTPS and SSH remote URLs", () => {
+    expect(
+      parseGitHubRepoFromRemoteUrl("https://github.com/JohNan/homeassistant-automations.git"),
+    ).toEqual({
+      owner: "JohNan",
+      repo: "homeassistant-automations",
+      ownerLower: "johnan",
+      repoLower: "homeassistant-automations",
+    });
+
+    expect(
+      parseGitHubRepoFromRemoteUrl("https://x-access-token:secret@github.com/OrgName/Repo-Name.git"),
+    ).toEqual({
+      owner: "OrgName",
+      repo: "Repo-Name",
+      ownerLower: "orgname",
+      repoLower: "repo-name",
+    });
+
+    expect(
+      parseGitHubRepoFromRemoteUrl("git@github.com:JohNan/kmp-terminal-emulator.git"),
+    ).toEqual({
+      owner: "JohNan",
+      repo: "kmp-terminal-emulator",
+      ownerLower: "johnan",
+      repoLower: "kmp-terminal-emulator",
+    });
+
+    expect(
+      parseGitHubRepoFromRemoteUrl("ssh://git@github.com/JohNan/toscale"),
+    ).toEqual({
+      owner: "JohNan",
+      repo: "toscale",
+      ownerLower: "johnan",
+      repoLower: "toscale",
+    });
+
+    expect(parseGitHubRepoFromRemoteUrl("https://gitlab.com/org/repo.git")).toBeNull();
+    expect(parseGitHubRepoFromRemoteUrl("not a url")).toBeNull();
+  });
+
+  it("resolves differently named local workspaces and active Orbit sessions by git remote", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-remote-"));
+    tempDirs.push(workspaceDir);
+
+    const haGitDir = path.join(workspaceDir, "ha", ".git");
+    fs.mkdirSync(haGitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(haGitDir, "config"),
+      '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://github.com/JohNan/homeassistant-automations.git\n',
+      "utf8",
+    );
+
+    let receivedUrl: string | undefined;
+    const receivedFrames: string[] = [];
+
+    const httpServer = http.createServer((req, res) => {
+      if (req.url === "/api/sessions") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            sessions: [
+              {
+                id: "ha",
+                running: true,
+                agentState: "idle",
+              },
+            ],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    httpServers.push(httpServer);
+
+    const wss = new WebSocketServer({ server: httpServer });
+    servers.push(wss);
+    wss.on("connection", (ws, req) => {
+      receivedUrl = req.url;
+      ws.on("message", (data) => {
+        const text = data.toString("utf8");
+        receivedFrames.push(text);
+        if (receivedFrames.length === 1) {
+          ws.send("1● idle | ha");
+        }
+      });
+    });
+
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const address = httpServer.address() as AddressInfo;
+
+    const { bridge, repo } = setupBridge(
+      {
+        orbitApiUrl: `http://127.0.0.1:${address.port}`,
+        workspaceDir,
+      },
+      { warmSettleMs: 10, enterDelayMs: 10, closeDelayMs: 10 },
+    );
+
+    await bridge.pollSessions();
+
+    expect(bridge.workspaceExists("homeassistant-automations")).toBe(true);
+    expect(bridge.getSessionsMap().get("homeassistant-automations")?.id).toBe("ha");
+
+    const result = await bridge.dispatch(
+      {
+        repo: "homeassistant-automations",
+        action: "custom",
+        prompt: "Check automations",
+      },
+      "JohNan",
+    );
+
+    expect(receivedUrl).toContain("/ws?arg=ha&arg=agy&sync=1");
+    expect(receivedFrames[1]).toBe("0Check automations");
+    expect(receivedFrames[2]).toBe("0\r");
+    expect(result.cloned).toBe(false);
+    expect(repo.listOrbitDispatches()[0]?.repoName).toBe("homeassistant-automations");
+  });
+
+  it("waits for agy readiness on cold sessions before sending prompt and Enter separately", async () => {
+    const events: string[] = [];
+    const wss = new WebSocketServer({ port: 0, host: "127.0.0.1" });
+    servers.push(wss);
+
+    await new Promise<void>((resolve) => wss.once("listening", () => resolve()));
+    const address = wss.address() as AddressInfo;
+
+    wss.on("connection", (ws) => {
+      ws.on("message", (data) => {
+        const text = data.toString("utf8");
+        events.push(`recv:${text}`);
+        if (text.startsWith("{")) {
+          // Simulate Orbit sending sync-meta, boot noise, and starting title before idle.
+          ws.send('3{"epoch":"e1","seq":0,"mode":"sync"}');
+          ws.send("0Starting agy...\r\n");
+          ws.send("1starting | cold-repo");
+          setTimeout(() => {
+            events.push("send:idle");
+            ws.send("1● idle | cold-repo");
+          }, 80);
+        }
+      });
+    });
+
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-cold-"));
+    tempDirs.push(workspaceDir);
+    fs.mkdirSync(path.join(workspaceDir, "cold-repo"));
+
+    const { bridge } = setupBridge(
+      {
+        orbitApiUrl: `http://127.0.0.1:${address.port}`,
+        workspaceDir,
+      },
+      {
+        coldSettleMs: 15,
+        coldFallbackMs: 2000,
+        enterDelayMs: 15,
+        closeDelayMs: 15,
+      },
+    );
+
+    await bridge.dispatch(
+      {
+        repo: "cold-repo",
+        action: "custom",
+        prompt: "Resolve conflicts",
+      },
+      "octocat",
+    );
+
+    const idleIdx = events.indexOf("send:idle");
+    const promptIdx = events.indexOf("recv:0Resolve conflicts");
+    const enterIdx = events.indexOf("recv:0\r");
+
+    expect(idleIdx).toBeGreaterThanOrEqual(0);
+    expect(promptIdx).toBeGreaterThan(idleIdx);
+    expect(enterIdx).toBe(promptIdx + 1);
   });
 });

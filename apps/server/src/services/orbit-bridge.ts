@@ -16,6 +16,192 @@ import { HttpError, redactSecrets } from "../middleware/security.js";
 
 const execFileAsync = promisify(execFile);
 
+const WORKSPACE_INDEX_TTL_MS = 10_000;
+const BOOTING_AGENT_STATES = new Set(["starting", "initializing", "authenticating"]);
+const OUTPUT_TAIL_MAX_CHARS = 4096;
+
+function stripAnsiSequences(input: string): string {
+  let out = "";
+  let i = 0;
+  while (i < input.length) {
+    if (input.charCodeAt(i) === 0x1b && i + 1 < input.length) {
+      const next = input[i + 1];
+      if (next === "[") {
+        i += 2;
+        while (i < input.length) {
+          const ch = input.charCodeAt(i);
+          i += 1;
+          if ((ch >= 0x41 && ch <= 0x5a) || (ch >= 0x61 && ch <= 0x7a)) {
+            break;
+          }
+        }
+        continue;
+      }
+      if (next === "]") {
+        i += 2;
+        while (i < input.length) {
+          const ch = input.charCodeAt(i);
+          if (ch === 0x07) {
+            i += 1;
+            break;
+          }
+          if (ch === 0x1b && input[i + 1] === "\\") {
+            i += 2;
+            break;
+          }
+          i += 1;
+        }
+        continue;
+      }
+    }
+    out += input[i] ?? "";
+    i += 1;
+  }
+  return out;
+}
+
+export interface ParsedGitHubRemote {
+  owner: string;
+  repo: string;
+  ownerLower: string;
+  repoLower: string;
+}
+
+export interface OrbitBridgeTimings {
+  warmSettleMs?: number;
+  coldSettleMs?: number;
+  warmFallbackMs?: number;
+  coldFallbackMs?: number;
+  enterDelayMs?: number;
+  closeDelayMs?: number;
+}
+
+interface WorkspaceIndex {
+  scannedAtMs: number;
+  byOwnerRepo: Map<string, string>;
+  byRepoName: Map<string, string>;
+  dirToRepo: Map<string, string>;
+}
+
+const DEFAULT_TIMINGS: Required<OrbitBridgeTimings> = {
+  warmSettleMs: 150,
+  coldSettleMs: 300,
+  warmFallbackMs: 1500,
+  coldFallbackMs: 8000,
+  enterDelayMs: 150,
+  closeDelayMs: 300,
+};
+
+export function parseGitHubRepoFromRemoteUrl(rawUrl: string): ParsedGitHubRemote | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) {
+    return null;
+  }
+
+  let owner: string | undefined;
+  let repo: string | undefined;
+
+  const scpMatch = /^git@github\.com:([^/]+)\/([^/]+?)(?:\.git)?\/?$/i.exec(trimmed);
+  if (scpMatch) {
+    owner = scpMatch[1];
+    repo = scpMatch[2];
+  } else {
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.hostname.toLowerCase() !== "github.com") {
+        return null;
+      }
+      const segments = parsed.pathname
+        .replace(/\/+$/, "")
+        .split("/")
+        .filter((s) => s.length > 0);
+      if (segments.length !== 2) {
+        return null;
+      }
+      const rawOwner = segments[0];
+      const rawRepo = segments[1];
+      if (!rawOwner || !rawRepo) {
+        return null;
+      }
+      owner = rawOwner;
+      repo = rawRepo.replace(/\.git$/i, "");
+    } catch {
+      return null;
+    }
+  }
+
+  if (
+    !owner ||
+    !repo ||
+    !REPO_NAME_REGEX.test(owner) ||
+    !REPO_NAME_REGEX.test(repo) ||
+    owner === "." ||
+    owner === ".." ||
+    repo === "." ||
+    repo === ".."
+  ) {
+    return null;
+  }
+
+  return {
+    owner,
+    repo,
+    ownerLower: owner.toLowerCase(),
+    repoLower: repo.toLowerCase(),
+  };
+}
+
+function readOriginRemoteFromGitDir(repoDir: string): string | null {
+  const gitConfigPath = path.join(repoDir, ".git", "config");
+  let content: string;
+  try {
+    if (!fs.statSync(gitConfigPath).isFile()) {
+      return null;
+    }
+    content = fs.readFileSync(gitConfigPath, "utf8");
+  } catch {
+    return null;
+  }
+
+  let inOriginSection = false;
+  for (const rawLine of content.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#") || line.startsWith(";")) {
+      continue;
+    }
+    if (line.startsWith("[")) {
+      inOriginSection = /^\[remote\s+"origin"\]$/i.test(line);
+      continue;
+    }
+    if (inOriginSection) {
+      const urlMatch = /^url\s*=\s*(.+)$/i.exec(line);
+      if (urlMatch?.[1]) {
+        return urlMatch[1].trim();
+      }
+    }
+  }
+  return null;
+}
+
+function extractTitleAgentState(rawTitle: string): string | null {
+  const trimmed = rawTitle.trim();
+  if (!trimmed) {
+    return null;
+  }
+  const pipeIndex = trimmed.indexOf("|");
+  const prefix = (pipeIndex > 0 ? trimmed.slice(0, pipeIndex) : trimmed).trim();
+  if (!prefix) {
+    return null;
+  }
+  const parts = prefix.split(/\s+/);
+  const token = parts[parts.length - 1]?.toLowerCase();
+  return token || null;
+}
+
+function isOutputReadyForPrompt(text: string): boolean {
+  return text.includes("Antigravity CLI") && /(?:^|[\r\n])>\s/.test(text);
+}
+
 export function resolveSafeWorkspacePath(workspaceDir: string, repoName: string): string {
   if (
     !REPO_NAME_REGEX.test(repoName) ||
@@ -88,13 +274,28 @@ export function buildOrbitPrompt(req: OrbitDispatchRequest): string {
 export class OrbitBridge {
   private readonly config: AppConfig;
   private readonly repo: GhorbitRepository;
+  private readonly timings: Required<OrbitBridgeTimings>;
   private sessions = new Map<string, OrbitSession>();
   private connected = false;
   private timer: NodeJS.Timeout | null = null;
+  private workspaceIndex: WorkspaceIndex = {
+    scannedAtMs: 0,
+    byOwnerRepo: new Map(),
+    byRepoName: new Map(),
+    dirToRepo: new Map(),
+  };
 
-  constructor(options: { config: AppConfig; repo: GhorbitRepository }) {
+  constructor(options: {
+    config: AppConfig;
+    repo: GhorbitRepository;
+    timings?: OrbitBridgeTimings;
+  }) {
     this.config = options.config;
     this.repo = options.repo;
+    this.timings = {
+      ...DEFAULT_TIMINGS,
+      ...options.timings,
+    };
   }
 
   public isEnabled(): boolean {
@@ -105,8 +306,114 @@ export class OrbitBridge {
     return this.connected;
   }
 
+  private refreshWorkspaceIndex(force: boolean = false): WorkspaceIndex {
+    const now = Date.now();
+    if (!force && this.workspaceIndex.scannedAtMs > 0 && now - this.workspaceIndex.scannedAtMs < WORKSPACE_INDEX_TTL_MS) {
+      return this.workspaceIndex;
+    }
+
+    const byOwnerRepo = new Map<string, string>();
+    const byRepoName = new Map<string, string>();
+    const dirToRepo = new Map<string, string>();
+
+    try {
+      const entries = fs.readdirSync(path.resolve(this.config.workspaceDir), {
+        withFileTypes: true,
+      });
+      for (const entry of entries) {
+        if (!entry.isDirectory()) {
+          continue;
+        }
+        const dirName = entry.name;
+        if (!REPO_NAME_REGEX.test(dirName) || dirName === "." || dirName === "..") {
+          continue;
+        }
+        const dirPath = path.resolve(this.config.workspaceDir, dirName);
+        const remoteUrl = readOriginRemoteFromGitDir(dirPath);
+        if (!remoteUrl) {
+          continue;
+        }
+        const parsed = parseGitHubRepoFromRemoteUrl(remoteUrl);
+        if (!parsed) {
+          continue;
+        }
+        const ownerRepoKey = `${parsed.ownerLower}/${parsed.repoLower}`;
+        const existingOwnerRepo = byOwnerRepo.get(ownerRepoKey);
+        if (!existingOwnerRepo || dirName === parsed.repo) {
+          byOwnerRepo.set(ownerRepoKey, dirName);
+        }
+        const existingRepoName = byRepoName.get(parsed.repoLower);
+        if (!existingRepoName || dirName === parsed.repo) {
+          byRepoName.set(parsed.repoLower, dirName);
+        }
+        dirToRepo.set(dirName, parsed.repo);
+      }
+    } catch {
+      // Leave index empty if workspace directory does not exist or cannot be read.
+    }
+
+    this.workspaceIndex = {
+      scannedAtMs: now,
+      byOwnerRepo,
+      byRepoName,
+      dirToRepo,
+    };
+    return this.workspaceIndex;
+  }
+
+  public resolveWorkspaceName(
+    repoName: string,
+    owner?: string,
+    forceRefresh: boolean = false,
+  ): string | null {
+    let directDir: string;
+    try {
+      directDir = resolveSafeWorkspacePath(this.config.workspaceDir, repoName);
+    } catch {
+      return null;
+    }
+
+    try {
+      if (fs.existsSync(directDir) && fs.statSync(directDir).isDirectory()) {
+        return repoName;
+      }
+    } catch {
+      // Continue to remote index lookup.
+    }
+
+    const index = this.refreshWorkspaceIndex(forceRefresh);
+    const repoLower = repoName.toLowerCase();
+    const matchedDir =
+      (owner ? index.byOwnerRepo.get(`${owner.toLowerCase()}/${repoLower}`) : undefined) ??
+      index.byRepoName.get(repoLower);
+    if (!matchedDir) {
+      return null;
+    }
+
+    try {
+      const candidatePath = resolveSafeWorkspacePath(this.config.workspaceDir, matchedDir);
+      if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isDirectory()) {
+        return matchedDir;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
   public getSessionsMap(): Map<string, OrbitSession> {
-    return this.sessions;
+    const index = this.refreshWorkspaceIndex(false);
+    const mapped = new Map<string, OrbitSession>();
+    for (const [sessionId, session] of this.sessions) {
+      mapped.set(sessionId, session);
+    }
+    for (const [sessionId, session] of this.sessions) {
+      const repoName = index.dirToRepo.get(sessionId);
+      if (repoName && !mapped.has(repoName)) {
+        mapped.set(repoName, session);
+      }
+    }
+    return mapped;
   }
 
   public listSessions(): OrbitSession[] {
@@ -121,12 +428,7 @@ export class OrbitBridge {
   }
 
   public workspaceExists(repoName: string): boolean {
-    try {
-      const targetDir = resolveSafeWorkspacePath(this.config.workspaceDir, repoName);
-      return fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory();
-    } catch {
-      return false;
-    }
+    return this.resolveWorkspaceName(repoName) !== null;
   }
 
   public start(): void {
@@ -247,16 +549,24 @@ export class OrbitBridge {
     }
   }
 
-  public async sendPromptToOrbit(repoName: string, prompt: string): Promise<void> {
+  public async sendPromptToOrbit(workspaceName: string, prompt: string): Promise<void> {
     if (!this.config.orbitApiUrl) {
       throw new HttpError(503, "Orbit integration is not configured");
     }
+
+    const alreadyRunning = this.sessions.get(workspaceName)?.running === true;
+    const settleDelayMs = alreadyRunning
+      ? this.timings.warmSettleMs
+      : this.timings.coldSettleMs;
+    const fallbackDelayMs = alreadyRunning
+      ? this.timings.warmFallbackMs
+      : this.timings.coldFallbackMs;
 
     const baseUrl = new URL(this.config.orbitApiUrl);
     baseUrl.protocol = baseUrl.protocol === "https:" ? "wss:" : "ws:";
     const basePath = baseUrl.pathname.replace(/\/+$/, "");
     baseUrl.pathname = `${basePath}/ws`;
-    baseUrl.searchParams.set("arg", repoName);
+    baseUrl.searchParams.set("arg", workspaceName);
     baseUrl.searchParams.append("arg", "agy");
     baseUrl.searchParams.set("sync", "1");
 
@@ -266,13 +576,24 @@ export class OrbitBridge {
     await new Promise<void>((resolve, reject) => {
       let settled = false;
       let promptSent = false;
+      let outputTail = "";
       let settleTimer: NodeJS.Timeout | undefined;
+      let fallbackTimer: NodeJS.Timeout | undefined;
+      let enterTimer: NodeJS.Timeout | undefined;
       let closeTimer: NodeJS.Timeout | undefined;
 
       const cleanupTimers = () => {
         if (settleTimer) {
           clearTimeout(settleTimer);
           settleTimer = undefined;
+        }
+        if (fallbackTimer) {
+          clearTimeout(fallbackTimer);
+          fallbackTimer = undefined;
+        }
+        if (enterTimer) {
+          clearTimeout(enterTimer);
+          enterTimer = undefined;
         }
         if (closeTimer) {
           clearTimeout(closeTimer);
@@ -305,29 +626,49 @@ export class OrbitBridge {
         }
         promptSent = true;
         cleanupTimers();
-        const frame = Buffer.concat([
+        const textFrame = Buffer.concat([
           Buffer.from("0", "utf8"),
-          Buffer.from(`${prompt}\r`, "utf8"),
+          Buffer.from(prompt, "utf8"),
         ]);
-        ws.send(frame, (sendErr) => {
+        ws.send(textFrame, (sendErr) => {
           if (sendErr) {
             fail(sendErr);
             return;
           }
-          closeTimer = setTimeout(() => {
+          enterTimer = setTimeout(() => {
             if (settled) {
               return;
             }
-            settled = true;
-            cleanupTimers();
-            try {
-              ws.close(1000);
-            } catch {
-              // Ignore errors on final clean close.
-            }
-            resolve();
-          }, 300);
+            ws.send(Buffer.from("0\r", "utf8"), (enterErr) => {
+              if (enterErr) {
+                fail(enterErr);
+                return;
+              }
+              closeTimer = setTimeout(() => {
+                if (settled) {
+                  return;
+                }
+                settled = true;
+                cleanupTimers();
+                try {
+                  ws.close(1000);
+                } catch {
+                  // Ignore errors on final clean close.
+                }
+                resolve();
+              }, this.timings.closeDelayMs);
+            });
+          }, this.timings.enterDelayMs);
         });
+      };
+
+      const scheduleReadySend = () => {
+        if (promptSent || settled || settleTimer) {
+          return;
+        }
+        settleTimer = setTimeout(() => {
+          sendPrompt();
+        }, settleDelayMs);
       };
 
       ws.once("error", (err) => {
@@ -342,15 +683,52 @@ export class OrbitBridge {
               fail(resizeErr);
               return;
             }
-            settleTimer = setTimeout(() => {
+            fallbackTimer = setTimeout(() => {
               sendPrompt();
-            }, 1500);
+            }, fallbackDelayMs);
           },
         );
       });
 
-      ws.once("message", () => {
-        sendPrompt();
+      ws.on("message", (data) => {
+        if (promptSent || settled) {
+          return;
+        }
+        const buf = Buffer.isBuffer(data)
+          ? data
+          : Array.isArray(data)
+            ? Buffer.concat(data)
+            : Buffer.from(data);
+        if (buf.length === 0) {
+          return;
+        }
+
+        const cmd = buf[0];
+        // Ignore prefs ('2') and sync-meta ('3') frames: they arrive before agy finishes booting.
+        if (cmd === 0x32 || cmd === 0x33) {
+          return;
+        }
+
+        if (cmd === 0x31) {
+          const title = buf.subarray(1).toString("utf8");
+          const state = extractTitleAgentState(title);
+          if (state && !BOOTING_AGENT_STATES.has(state)) {
+            scheduleReadySend();
+          }
+          return;
+        }
+
+        if (cmd === 0x30 || (cmd === 0x34 && buf.length > 9)) {
+          const payload = cmd === 0x30 ? buf.subarray(1) : buf.subarray(9);
+          const cleaned = stripAnsiSequences(payload.toString("utf8"));
+          if (!cleaned) {
+            return;
+          }
+          outputTail = (outputTail + cleaned).slice(-OUTPUT_TAIL_MAX_CHARS);
+          if (alreadyRunning || isOutputReadyForPrompt(outputTail)) {
+            scheduleReadySend();
+          }
+        }
       });
 
       ws.once("close", (code) => {
@@ -375,8 +753,18 @@ export class OrbitBridge {
     let cloned = false;
 
     try {
-      cloned = await this.ensureWorkspaceCloned(owner, req.repo);
-      await this.sendPromptToOrbit(req.repo, prompt);
+      const existingWorkspace = this.resolveWorkspaceName(req.repo, owner, true);
+      let workspaceName: string;
+      if (existingWorkspace) {
+        workspaceName = existingWorkspace;
+        cloned = false;
+      } else {
+        cloned = await this.ensureWorkspaceCloned(owner, req.repo);
+        workspaceName = req.repo;
+        this.refreshWorkspaceIndex(true);
+      }
+
+      await this.sendPromptToOrbit(workspaceName, prompt);
       const record = this.repo.recordOrbitDispatch({
         repoName: req.repo,
         targetType: req.targetType ?? null,
