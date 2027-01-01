@@ -8,8 +8,10 @@ All values are validated at startup via Zod in `apps/server/src/config.ts`.
 
 | Variable | Required | Default | Description |
 | -------- | -------- | ------- | ----------- |
-| `GH_TOKEN` | Yes (for sync/actions) | *(empty)* | GitHub fine-grained PAT. Store only in `.env` with `chmod 600 .env`. |
-| `GH_OWNER` | No | *(auto)* | Target GitHub user or org login. Auto-detected from `GH_TOKEN` if unset. |
+| `GH_TOKEN` | Yes (or `GH_ORG_TOKENS`) | *(empty)* | Primary GitHub PAT (fine-grained recommended). Store only in `.env` with `chmod 600 .env`. |
+| `GH_OWNER` | No | *(auto)* | Target GitHub user or org login queried via `repositoryOwner(login:)`. Auto-detected from `GH_TOKEN` (`viewer`) if unset. |
+| `GH_ORGS` | No | *(empty)* | Comma-separated additional GitHub org logins to sync with `GH_TOKEN` (e.g., `your-org,acme-org` for shared/classic PATs). |
+| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` fine-grained PAT mapping (e.g., `your-org=github_pat_...`). Automatically adds listed orgs to sync and falls back to `GH_TOKEN` for unlisted owners. |
 | `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` in Compose (or server listen port locally). |
 | `GHORBIT_HOST` | No | `0.0.0.0` | Listen address inside server/container. Pinned to `0.0.0.0` in Compose. |
 | `GHORBIT_DATA_DIR` | No | `./data` | Directory holding `ghorbit.sqlite`. Pinned to `/data` inside Docker. |
@@ -36,6 +38,10 @@ All values are validated at startup via Zod in `apps/server/src/config.ts`.
 - [x] **Actions**: Read & Write
 - [ ] **Administration / Secrets / Variables / Webhooks / Deployments / Org permissions**: Leave **disabled**
 
+::: tip Multi-Organization Fine-Grained PATs
+Fine-grained PATs are scoped to a single **Resource Owner** (your personal account *or* one organization). To sync additional organizations with fine-grained tokens, create one PAT per org with the same permissions above and map them in `GH_ORG_TOKENS=your-org=github_pat_...` (or use a single classic PAT with `GH_ORGS=your-org`). Organizations may enforce a maximum PAT lifetime policy (e.g., ≤366 days) and require organization admin approval before the token becomes active.
+:::
+
 ## Docker Container Contract
 
 | Property | Value |
@@ -53,22 +59,26 @@ All values are validated at startup via Zod in `apps/server/src/config.ts`.
 
 When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/health` require `Authorization: Bearer <GHORBIT_AUTH_TOKEN>`. Errors return JSON `{ "error": "..." }` with secrets redacted.
 
+::: note Canonical `:owner/:repo` Routes & Backwards Compatibility
+Repository-scoped routes use the canonical `/api/repos/:owner/:repo/...` and `/api/sync/:owner/:repo` form. Backwards-compatible single-segment `/api/repos/:repo/...` and `/api/sync/:repo` routes are also supported when the repository name is unambiguous across synced owners; if multiple synced owners share the same repo name, single-segment calls return HTTP `409 Conflict`.
+:::
+
 ### Health & Sync
 
 | Method | Path | Description |
 | ------ | ---- | ----------- |
 | `GET` | `/api/health` | Returns `{ ok, version, sync, orbitEnabled, orbitConnected, dbRepos }`. Always exempt from bearer auth. |
-| `POST` | `/api/sync` | Runs a full GitHub sync across all tracked repositories. Returns `503` if `GH_TOKEN` is unset. |
-| `POST` | `/api/sync/:repo` | Syncs a single repository by name. |
+| `POST` | `/api/sync` | Runs a full GitHub sync across all tracked owners and repositories. Returns `503` if `GH_TOKEN` is unset. |
+| `POST` | `/api/sync/:owner/:repo` | Syncs a single repository by owner and name (also accepts `/api/sync/:repo` if unambiguous; `409` on collision). |
 
 ### Queue, Repositories & Groups
 
 | Method | Path | Query / Body | Description |
 | ------ | ---- | ------------ | ----------- |
-| `GET` | `/api/queue` | `groupId`, `visibility` (`all`/`public`/`private`), `search`, `includeSnoozed` (`true`/`false`) | Returns the 5 Action Queue buckets, groups, counts, sync status, and [Orbit](https://johnan.github.io/orbit/) connectivity. |
-| `GET` | `/api/repos` | `groupId`, `visibility`, `search`, `includeMuted` (`true`/`false`) | Lists portfolio repositories with [Orbit](https://johnan.github.io/orbit/) session and release summaries. |
-| `GET` | `/api/repos/:repo` | — | Returns full detail for one repository (`repo`, `pullRequests`, `issues`, `releases`, [Orbit](https://johnan.github.io/orbit/) state). |
-| `PATCH` | `/api/repos/:repo/settings` | `{ muted?, pinned?, groupIds? }` | Updates mute/pin flags or manual group assignments (max 20 group IDs). |
+| `GET` | `/api/queue` | `owner`, `groupId`, `visibility` (`all`/`public`/`private`), `search`, `includeSnoozed` (`true`/`false`) | Returns the 5 Action Queue buckets, groups, `owners`, counts, sync status, and [Orbit](https://johnan.github.io/orbit/) connectivity. |
+| `GET` | `/api/repos` | `owner`, `groupId`, `visibility`, `search`, `includeMuted` (`true`/`false`) | Lists portfolio repositories with `owners`, [Orbit](https://johnan.github.io/orbit/) session, and release summaries. |
+| `GET` | `/api/repos/:owner/:repo` | — | Returns full detail for one repository (`repo`, `pullRequests`, `issues`, `releases`, [Orbit](https://johnan.github.io/orbit/) state). Single-segment `:repo` fallback supported if unambiguous. |
+| `PATCH` | `/api/repos/:owner/:repo/settings` | `{ muted?, pinned?, groupIds? }` | Updates mute/pin flags or manual group assignments (max 20 group IDs). Single-segment `:repo` fallback supported if unambiguous. |
 | `GET` | `/api/groups` | — | Lists all custom groups with repo counts. |
 | `POST` | `/api/groups` | `{ id, name, color?, sortOrder? }` | Creates a group (`id` matches `^[a-z0-9][a-z0-9_-]{0,47}$`, hex color default `#6366f1`). Returns `201`. |
 | `PATCH` | `/api/groups/:id` | `{ name?, color?, sortOrder? }` | Updates group metadata. |
@@ -78,31 +88,31 @@ When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/he
 
 | Method | Path | Body | Description |
 | ------ | ---- | ---- | ----------- |
-| `POST` | `/api/repos/:repo/prs/:number/merge` | `{ method?, commitTitle?, deleteBranch? }` | Merges a PR (`squash`, `merge`, or `rebase`). |
-| `POST` | `/api/repos/:repo/prs/:number/update-branch` | — | Updates PR branch from its base branch. |
-| `POST` | `/api/repos/:repo/prs/:number/rerun-ci` | — | Reruns failed CI workflow runs for the PR; returns `{ ok, rerunCount }`. |
-| `POST` | `/api/repos/:repo/prs/:number/approve` | `{ body? }` | Submits an approving review on the PR. |
-| `POST` | `/api/repos/:repo/prs/:number/comment` | `{ body }` | Posts a comment on the PR (max 65,536 chars). |
-| `POST` | `/api/repos/:repo/prs/:number/close` | — | Closes the PR without merging. |
-| `POST` | `/api/dependabot/bulk-merge` | `{ items: [{ repo, number, method? }] }` | Batch-merges 1–100 Dependabot PRs; returns `{ results }` with per-PR success or error. |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/merge` | `{ method?, commitTitle?, deleteBranch? }` | Merges a PR (`squash`, `merge`, or `rebase`). |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/update-branch` | — | Updates PR branch from its base branch. |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/rerun-ci` | — | Reruns failed CI workflow runs for the PR; returns `{ ok, rerunCount }`. |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/approve` | `{ body? }` | Submits an approving review on the PR. |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/comment` | `{ body }` | Posts a comment on the PR (max 65,536 chars). |
+| `POST` | `/api/repos/:owner/:repo/prs/:number/close` | — | Closes the PR without merging. |
+| `POST` | `/api/dependabot/bulk-merge` | `{ items: [{ owner?, repo, number, method? }] }` | Batch-merges 1–100 Dependabot PRs (`owner` optional when unambiguous); returns `{ results }` with per-PR success or error. |
 
 ### Issues
 
 | Method | Path | Body | Description |
 | ------ | ---- | ---- | ----------- |
-| `POST` | `/api/repos/:repo/issues/:number/close` | — | Closes an issue. |
-| `POST` | `/api/repos/:repo/issues/:number/reopen` | — | Reopens a closed issue. |
-| `POST` | `/api/repos/:repo/issues/:number/comment` | `{ body }` | Posts a comment on an issue (max 65,536 chars). |
-| `PUT` | `/api/repos/:repo/issues/:number/labels` | `{ labels: string[] }` | Replaces labels on an issue (up to 50 labels, max 50 chars each). |
+| `POST` | `/api/repos/:owner/:repo/issues/:number/close` | — | Closes an issue. |
+| `POST` | `/api/repos/:owner/:repo/issues/:number/reopen` | — | Reopens a closed issue. |
+| `POST` | `/api/repos/:owner/:repo/issues/:number/comment` | `{ body }` | Posts a comment on an issue (max 65,536 chars). |
+| `PUT` | `/api/repos/:owner/:repo/issues/:number/labels` | `{ labels: string[] }` | Replaces labels on an issue (up to 50 labels, max 50 chars each). |
 
 ### Releases & Workflows
 
 | Method | Path | Body | Description |
 | ------ | ---- | ---- | ----------- |
-| `POST` | `/api/repos/:repo/releases` | `{ tagName, targetCommitish?, name?, body?, draft?, prerelease?, generateReleaseNotes? }` | Creates a new draft, pre-release, or published release. Returns `201`. |
-| `PATCH` | `/api/repos/:repo/releases/:id` | `{ tagName?, targetCommitish?, name?, body?, draft?, prerelease? }` | Updates, publishes, or promotes an existing release. |
-| `POST` | `/api/repos/:repo/workflows/:file/dispatch` | `{ ref?, inputs? }` | Dispatches a `workflow_dispatch` workflow (`ref` defaults to `"main"`). |
-| `GET` | `/api/repos/:repo/workflows/:file/runs` | — | Lists recent workflow runs for the specified workflow file. |
+| `POST` | `/api/repos/:owner/:repo/releases` | `{ tagName, targetCommitish?, name?, body?, draft?, prerelease?, generateReleaseNotes? }` | Creates a new draft, pre-release, or published release. Returns `201`. |
+| `PATCH` | `/api/repos/:owner/:repo/releases/:id` | `{ tagName?, targetCommitish?, name?, body?, draft?, prerelease? }` | Updates, publishes, or promotes an existing release. |
+| `POST` | `/api/repos/:owner/:repo/workflows/:file/dispatch` | `{ ref?, inputs? }` | Dispatches a `workflow_dispatch` workflow (`ref` defaults to `"main"`). |
+| `GET` | `/api/repos/:owner/:repo/workflows/:file/runs` | — | Lists recent workflow runs for the specified workflow file. |
 
 ### Orbit Integration
 
@@ -110,7 +120,7 @@ When `GHORBIT_AUTH_TOKEN` is configured, all endpoints below except `GET /api/he
 | ------ | ---- | ------------ | ----------- |
 | `GET` | `/api/orbit/sessions` | — | Returns `{ orbitEnabled, orbitConnected, sessions }`. |
 | `GET` | `/api/orbit/dispatches` | `limit` (default `30`) | Lists recent [Orbit](https://johnan.github.io/orbit/) dispatch audit records. |
-| `POST` | `/api/orbit/dispatch` | `{ repo, action, targetType?, targetNumber?, targetTitle?, targetUrl?, headRefName?, baseRefName?, prompt? }` | Auto-clones if missing and sends prompt over [Orbit](https://johnan.github.io/orbit/) WebSocket TTY framing. Returns `503` if `ORBIT_API_URL` is unset. |
+| `POST` | `/api/orbit/dispatch` | `{ owner?, repo, action, targetType?, targetNumber?, targetTitle?, targetUrl?, headRefName?, baseRefName?, prompt? }` | Auto-clones if missing and sends prompt over [Orbit](https://johnan.github.io/orbit/) WebSocket TTY framing (`owner` optional when unambiguous). Returns `503` if `ORBIT_API_URL` is unset. |
 
 ### Triage State (Snooze & Unread)
 

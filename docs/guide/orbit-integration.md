@@ -22,26 +22,28 @@ You can always customize the prompt text in the **Orbit Dispatch Modal** before 
 
 ## Workspace-to-Repo Matching
 
-When resolving which directory under `WORKSPACE_DIR` corresponds to a GitHub repository, `OrbitBridge.resolveWorkspaceName()` uses a two-step lookup:
+When resolving which directory under `WORKSPACE_DIR` corresponds to a GitHub repository, `OrbitBridge.resolveWorkspaceName()` uses an owner-verified lookup to prevent cross-owner workspace or session bleed when two owners share a repository name (for example, `octocat/app` and `your-org/app`):
 
-1. **Direct path match**: Checks if `WORKSPACE_DIR/<repoName>` exists as a directory (validated strictly against path traversal via `REPO_NAME_REGEX`).
-2. **Git remote URL index**: Scans subdirectories in `WORKSPACE_DIR` (cached for 10 seconds) and parses `[remote "origin"]` URLs from `.git/config`. Both SSH (`git@github.com:owner/repo.git`) and HTTPS (`https://github.com/owner/repo.git`) remotes are supported, preferring exact `owner/repo` matches over repo-name-only matches.
+1. **Direct path match with remote verification**: Checks if `WORKSPACE_DIR/<repoName>` exists as a directory (validated strictly against path traversal via `REPO_NAME_REGEX`). If it has a Git `[remote "origin"]`, it must match the requested `owner/repo` (case-insensitive) to be accepted.
+2. **Collision-safe directory & remote URL index**: Scans subdirectories in `WORKSPACE_DIR` (cached for 10 seconds) and parses `[remote "origin"]` URLs from `.git/config`. Both SSH (`git@github.com:owner/repo.git`) and HTTPS (`https://github.com/owner/repo.git`) remotes are supported, preferring exact `owner/repo` matches over repo-name-only matches and never binding a directory owned by a different GitHub owner.
 
-This allows local workspace folders whose names differ from their GitHub repository names to map cleanly to both dispatch targets and live Orbit sessions.
+This allows local workspace folders whose names differ from their GitHub repository names (including `<owner>-<repo>` clones created on collision) to map cleanly to both dispatch targets and live Orbit sessions.
 
-## Ephemeral `GH_TOKEN` Auto-Cloning
+## Ephemeral Auto-Cloning
 
 If no matching directory exists in `WORKSPACE_DIR` during dispatch, ghOrbit clones the repository automatically before sending the prompt:
 
+- Resolves the clone directory as `WORKSPACE_DIR/<repo>`, or falls back to a collision-safe `WORKSPACE_DIR/<owner>-<repo>` when `<repo>` is already occupied by a different owner's clone or non-matching directory.
+- Resolves the per-owner authentication token from `GH_ORG_TOKENS` (case-insensitive owner match), falling back to `GH_TOKEN` when no owner-specific token is configured.
 - Spawns `git clone -- https://github.com/<owner>/<repo>.git <targetDir>` via `execFile` with `shell: false` and a 120-second timeout.
 - Injects authentication **ephemerally via environment variables**:
   - `GIT_TERMINAL_PROMPT=0`
   - `GIT_CONFIG_GLOBAL=/dev/null`
   - `GIT_CONFIG_COUNT=1`
   - `GIT_CONFIG_KEY_0=http.extraheader`
-  - `GIT_CONFIG_VALUE_0=AUTHORIZATION: basic <base64("x-access-token:" + GH_TOKEN)>`
+  - `GIT_CONFIG_VALUE_0=AUTHORIZATION: basic <base64("x-access-token:" + token)>`
 - **Never** embeds the token in the clone URL or persists it inside `.git/config`.
-- Scrubs `GH_TOKEN`, `ORBIT_AUTH_TOKEN`, `GHORBIT_AUTH_TOKEN`, and basic/bearer headers via `redactSecrets()` before returning or recording any error message.
+- Scrubs `GH_TOKEN`, all tokens configured in `GH_ORG_TOKENS`, `ORBIT_AUTH_TOKEN`, `GHORBIT_AUTH_TOKEN`, and basic/bearer headers via `redactSecrets()` before returning or recording any error message.
 
 ::: note UID/GID Alignment
 Inside Docker, ghOrbit runs as `1000:1000` (`node`). Ensure the host `WORKSPACE_DIR` mounted at `/workspace` is writable by UID/GID `1000:1000` so auto-cloning succeeds and matches [Orbit](https://johnan.github.io/orbit/)'s filesystem permissions.

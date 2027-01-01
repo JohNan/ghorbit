@@ -1,8 +1,11 @@
 import { z } from "zod";
+import { RepoOwnerSchema } from "@ghorbit/shared";
 
 export interface AppConfig {
   ghToken?: string;
   ghOwner?: string;
+  ghOrgs: string[];
+  ghOrgTokens: Record<string, string>;
   port: number;
   host: string;
   dataDir: string;
@@ -27,6 +30,8 @@ const emptyToUndefined = (value: unknown): unknown => {
 
 const optionalString = z.preprocess(emptyToUndefined, z.string().optional());
 
+const optionalOwner = z.preprocess(emptyToUndefined, RepoOwnerSchema.optional());
+
 const optionalHttpUrl = z.preprocess(
   emptyToUndefined,
   z
@@ -45,7 +50,9 @@ const optionalHttpUrl = z.preprocess(
 
 const EnvSchema = z.object({
   GH_TOKEN: optionalString,
-  GH_OWNER: optionalString,
+  GH_OWNER: optionalOwner,
+  GH_ORGS: optionalString,
+  GH_ORG_TOKENS: optionalString,
   GHORBIT_PORT: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).max(65535).default(3000),
@@ -68,6 +75,98 @@ const EnvSchema = z.object({
   ),
   STATIC_DIR: optionalString,
 });
+
+export function parseGhOrgs(raw?: string): string[] {
+  if (!raw) {
+    return [];
+  }
+  const orgs: string[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const parsed = RepoOwnerSchema.safeParse(trimmed);
+    if (!parsed.success) {
+      throw new Error(`Invalid GitHub owner in GH_ORGS: '${trimmed}'`);
+    }
+    const lower = parsed.data.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      orgs.push(parsed.data);
+    }
+  }
+  return orgs;
+}
+
+export function parseGhOrgTokens(raw?: string): {
+  owners: string[];
+  tokens: Record<string, string>;
+} {
+  if (!raw) {
+    return { owners: [], tokens: {} };
+  }
+  const owners: string[] = [];
+  const seen = new Set<string>();
+  const tokens: Record<string, string> = {};
+
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const eqIdx = trimmed.indexOf("=");
+    if (eqIdx <= 0) {
+      throw new Error("Invalid GH_ORG_TOKENS entry; expected 'owner=token'");
+    }
+    const ownerRaw = trimmed.slice(0, eqIdx).trim();
+    const token = trimmed.slice(eqIdx + 1).trim();
+
+    const parsedOwner = RepoOwnerSchema.safeParse(ownerRaw);
+    if (!parsedOwner.success) {
+      throw new Error(`Invalid GitHub owner in GH_ORG_TOKENS: '${ownerRaw}'`);
+    }
+    if (!token) {
+      throw new Error(`Empty GitHub token for owner '${parsedOwner.data}' in GH_ORG_TOKENS`);
+    }
+
+    const lower = parsedOwner.data.toLowerCase();
+    if (!seen.has(lower)) {
+      seen.add(lower);
+      owners.push(parsedOwner.data);
+    }
+    tokens[lower] = token;
+  }
+
+  return { owners, tokens };
+}
+
+export function resolveGitHubToken(
+  config: AppConfig,
+  owner?: string | null,
+): string | undefined {
+  if (owner) {
+    const orgToken = (config.ghOrgTokens ?? {})[owner.toLowerCase()];
+    if (orgToken) {
+      return orgToken;
+    }
+  }
+  return config.ghToken;
+}
+
+export function hasAnyGitHubToken(config: AppConfig): boolean {
+  return Boolean(config.ghToken) || Object.keys(config.ghOrgTokens ?? {}).length > 0;
+}
+
+export function collectConfigSecrets(config: AppConfig): Array<string | undefined> {
+  return [
+    config.ghToken,
+    ...Object.values(config.ghOrgTokens ?? {}),
+    config.orbitAuthToken,
+    config.ghorbitAuthToken,
+  ];
+}
 
 export function parseCorsOrigins(raw?: string): string[] {
   if (!raw) {
@@ -99,9 +198,27 @@ export function parseCorsOrigins(raw?: string): string[] {
 
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
   const parsed = EnvSchema.parse(env);
+  const parsedOrgTokens = parseGhOrgTokens(parsed.GH_ORG_TOKENS);
+  const primaryOwnerLower = parsed.GH_OWNER?.toLowerCase();
+
+  const ghOrgs: string[] = [];
+  const seenOrgs = new Set<string>();
+  for (const org of [...parseGhOrgs(parsed.GH_ORGS), ...parsedOrgTokens.owners]) {
+    const lower = org.toLowerCase();
+    if (primaryOwnerLower && lower === primaryOwnerLower) {
+      continue;
+    }
+    if (!seenOrgs.has(lower)) {
+      seenOrgs.add(lower);
+      ghOrgs.push(org);
+    }
+  }
+
   return {
     ghToken: parsed.GH_TOKEN,
     ghOwner: parsed.GH_OWNER,
+    ghOrgs,
+    ghOrgTokens: parsedOrgTokens.tokens,
     port: parsed.GHORBIT_PORT,
     host: parsed.GHORBIT_HOST,
     dataDir: parsed.GHORBIT_DATA_DIR,

@@ -1,5 +1,14 @@
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildPrTargetKey, buildReleaseTargetKey, type ReleaseRecord } from "@ghorbit/shared";
+import {
+  buildIssueTargetKey,
+  buildPrTargetKey,
+  buildReleaseTargetKey,
+  type ReleaseRecord,
+} from "@ghorbit/shared";
 import { openDatabase } from "../src/db/database.js";
 import {
   computeReleaseStatus,
@@ -422,5 +431,486 @@ describe("GhorbitRepository", () => {
 
     repo.deleteGroup("experiments");
     expect(repo.listGroups().some((g) => g.id === "experiments")).toBe(false);
+  });
+
+  it("migrates a v1 SQLite database to v2 preserving data, snoozes, and orbit dispatches", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-mig-"));
+    const dbPath = path.join(tmpDir, "legacy.sqlite");
+    try {
+      const legacyDb = new DatabaseSync(dbPath);
+      legacyDb.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00.000Z');
+        CREATE TABLE repos (
+          name TEXT PRIMARY KEY,
+          owner TEXT NOT NULL,
+          description TEXT,
+          url TEXT NOT NULL,
+          is_private INTEGER NOT NULL DEFAULT 0,
+          primary_language TEXT,
+          topics_json TEXT NOT NULL DEFAULT '[]',
+          default_branch TEXT NOT NULL DEFAULT 'main',
+          default_branch_sha TEXT,
+          default_branch_ci TEXT NOT NULL DEFAULT 'NONE',
+          allowed_merge_methods_json TEXT NOT NULL DEFAULT '["squash"]',
+          pushed_at TEXT,
+          updated_at TEXT NOT NULL,
+          manual_groups INTEGER NOT NULL DEFAULT 0,
+          muted INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          unreleased_commit_count INTEGER NOT NULL DEFAULT 0,
+          unreleased_commits_json TEXT NOT NULL DEFAULT '[]',
+          compare_etag TEXT,
+          compared_base_ref TEXT,
+          compared_head_sha TEXT,
+          workflows_sha TEXT
+        );
+        CREATE TABLE repo_groups (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 50
+        );
+        CREATE TABLE repo_group_assignments (
+          repo_name TEXT NOT NULL,
+          group_id TEXT NOT NULL,
+          PRIMARY KEY (repo_name, group_id),
+          FOREIGN KEY (repo_name) REFERENCES repos(name) ON DELETE CASCADE,
+          FOREIGN KEY (group_id) REFERENCES repo_groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE pull_requests (
+          repo_name TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          url TEXT NOT NULL,
+          author TEXT NOT NULL,
+          is_bot INTEGER NOT NULL DEFAULT 0,
+          is_dependabot INTEGER NOT NULL DEFAULT 0,
+          is_draft INTEGER NOT NULL DEFAULT 0,
+          head_ref_name TEXT NOT NULL,
+          head_sha TEXT NOT NULL,
+          base_ref_name TEXT NOT NULL,
+          mergeable TEXT NOT NULL DEFAULT 'UNKNOWN',
+          review_decision TEXT NOT NULL DEFAULT 'NONE',
+          ci_state TEXT NOT NULL DEFAULT 'NONE',
+          ci_checks_json TEXT NOT NULL DEFAULT '[]',
+          labels_json TEXT NOT NULL DEFAULT '[]',
+          comments_count INTEGER NOT NULL DEFAULT 0,
+          additions INTEGER NOT NULL DEFAULT 0,
+          deletions INTEGER NOT NULL DEFAULT 0,
+          changed_files INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (repo_name, number),
+          FOREIGN KEY (repo_name) REFERENCES repos(name) ON DELETE CASCADE
+        );
+        CREATE TABLE issues (
+          repo_name TEXT NOT NULL,
+          number INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          url TEXT NOT NULL,
+          author TEXT NOT NULL,
+          labels_json TEXT NOT NULL DEFAULT '[]',
+          comments_count INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (repo_name, number),
+          FOREIGN KEY (repo_name) REFERENCES repos(name) ON DELETE CASCADE
+        );
+        CREATE TABLE releases (
+          repo_name TEXT NOT NULL,
+          id INTEGER NOT NULL,
+          node_id TEXT,
+          tag_name TEXT NOT NULL,
+          target_commitish TEXT,
+          name TEXT,
+          body TEXT NOT NULL DEFAULT '',
+          is_draft INTEGER NOT NULL DEFAULT 0,
+          is_prerelease INTEGER NOT NULL DEFAULT 0,
+          url TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          published_at TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (repo_name, id),
+          FOREIGN KEY (repo_name) REFERENCES repos(name) ON DELETE CASCADE
+        );
+        CREATE TABLE release_workflows (
+          repo_name TEXT NOT NULL,
+          file_name TEXT NOT NULL,
+          path TEXT NOT NULL,
+          name TEXT NOT NULL,
+          url TEXT NOT NULL,
+          inputs_json TEXT NOT NULL DEFAULT '[]',
+          PRIMARY KEY (repo_name, file_name),
+          FOREIGN KEY (repo_name) REFERENCES repos(name) ON DELETE CASCADE
+        );
+        CREATE TABLE triage_state (
+          target_type TEXT NOT NULL,
+          target_key TEXT NOT NULL,
+          snoozed_until TEXT,
+          snooze_until_activity INTEGER NOT NULL DEFAULT 0,
+          snoozed_remote_updated_at TEXT,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (target_type, target_key)
+        );
+        CREATE TABLE orbit_dispatches (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          repo_name TEXT NOT NULL,
+          target_type TEXT,
+          target_number INTEGER,
+          action TEXT NOT NULL,
+          prompt TEXT NOT NULL,
+          cloned INTEGER NOT NULL DEFAULT 0,
+          status TEXT NOT NULL,
+          error TEXT,
+          orbit_url TEXT,
+          created_at TEXT NOT NULL
+        );
+        CREATE TABLE sync_runs (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          started_at TEXT NOT NULL,
+          finished_at TEXT,
+          duration_ms INTEGER,
+          status TEXT NOT NULL,
+          error TEXT,
+          repos_synced INTEGER NOT NULL DEFAULT 0,
+          rate_limit_remaining INTEGER,
+          rate_limit_reset_at TEXT
+        );
+        CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+        INSERT INTO repo_groups (id, name, color, sort_order) VALUES ('web', 'Web', '#a855f7', 30);
+        INSERT INTO repos (
+          name, owner, description, url, is_private, primary_language, topics_json,
+          default_branch, default_branch_sha, default_branch_ci, allowed_merge_methods_json,
+          pushed_at, updated_at, manual_groups, muted, pinned, unreleased_commit_count,
+          unreleased_commits_json
+        ) VALUES (
+          'legacy-app', 'octocat', 'Legacy desc', 'https://github.com/octocat/legacy-app',
+          0, 'TypeScript', '[]', 'main', 'sha1', 'SUCCESS', '["squash"]',
+          '2026-01-10T00:00:00.000Z', '2026-01-10T00:00:00.000Z', 1, 0, 1, 2, '[]'
+        );
+        INSERT INTO repo_group_assignments (repo_name, group_id) VALUES ('legacy-app', 'web');
+        INSERT INTO pull_requests (
+          repo_name, number, title, body, url, author, is_bot, is_dependabot, is_draft,
+          head_ref_name, head_sha, base_ref_name, mergeable, review_decision, ci_state,
+          created_at, updated_at
+        ) VALUES (
+          'legacy-app', 7, 'Legacy PR', '', 'https://github.com/octocat/legacy-app/pull/7',
+          'octocat', 0, 0, 0, 'feat/legacy', 'h1', 'main', 'MERGEABLE', 'APPROVED', 'SUCCESS',
+          '2026-01-09T00:00:00.000Z', '2026-01-10T00:00:00.000Z'
+        );
+        INSERT INTO issues (
+          repo_name, number, title, body, url, author, created_at, updated_at
+        ) VALUES (
+          'legacy-app', 3, 'Legacy issue', '', 'https://github.com/octocat/legacy-app/issues/3',
+          'octocat', '2026-01-09T00:00:00.000Z', '2026-01-10T00:00:00.000Z'
+        );
+        INSERT INTO releases (
+          repo_name, id, node_id, tag_name, target_commitish, name, body,
+          is_draft, is_prerelease, url, created_at, published_at, updated_at
+        ) VALUES (
+          'legacy-app', 101, 'RE_101', 'v1.0.0', 'main', 'v1.0.0', 'Notes',
+          0, 0, 'https://github.com/octocat/legacy-app/releases/tag/v1.0.0',
+          '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z', '2026-01-01T00:00:00.000Z'
+        );
+        INSERT INTO release_workflows (
+          repo_name, file_name, path, name, url, inputs_json
+        ) VALUES (
+          'legacy-app', 'release.yml', '.github/workflows/release.yml', 'Release',
+          'https://github.com/octocat/legacy-app/blob/main/.github/workflows/release.yml', '[]'
+        );
+        INSERT INTO triage_state (
+          target_type, target_key, snoozed_until, snooze_until_activity,
+          snoozed_remote_updated_at, updated_at
+        ) VALUES
+          ('pr', 'legacy-app#pr-7', NULL, 1, '2026-01-10T00:00:00.000Z', '2026-01-10T00:00:00.000Z'),
+          ('issue', 'legacy-app#issue-3', '2099-01-01T00:00:00.000Z', 0, NULL, '2026-01-10T00:00:00.000Z'),
+          ('release', 'legacy-app#release', '2099-01-01T00:00:00.000Z', 0, NULL, '2026-01-10T00:00:00.000Z');
+        INSERT INTO orbit_dispatches (
+          repo_name, target_type, target_number, action, prompt, cloned, status, created_at
+        ) VALUES (
+          'legacy-app', 'pr', 7, 'review_pr', '/review PR #7', 0, 'sent', '2026-01-10T00:00:00.000Z'
+        );
+      `);
+      legacyDb.close();
+
+      const migratedDb = openDatabase(dbPath);
+      openDbs.push(migratedDb);
+      const repo = new GhorbitRepository(migratedDb);
+
+      expect(migratedDb.prepare("PRAGMA foreign_key_check;").all()).toEqual([]);
+      expect(
+        migratedDb.prepare("SELECT version FROM schema_migrations WHERE version = 2").get(),
+      ).toBeDefined();
+
+      const detail = repo.getRepoDetail("legacy-app", makeLiveState(), "octocat");
+      expect(detail?.repo.fullName).toBe("octocat/legacy-app");
+      expect(detail?.repo.manualGroups).toBe(true);
+      expect(detail?.repo.groups).toEqual(["web"]);
+      expect(detail?.repo.releaseWorkflows).toHaveLength(1);
+      expect(detail?.pullRequests).toHaveLength(1);
+      expect(detail?.pullRequests[0]?.isSnoozed).toBe(true);
+      expect(detail?.issues).toHaveLength(1);
+      expect(detail?.issues[0]?.isSnoozed).toBe(true);
+      expect(detail?.releases).toHaveLength(1);
+      expect(detail?.repo.isSnoozed).toBe(true);
+
+      const triageKeys = (
+        migratedDb
+          .prepare("SELECT target_key FROM triage_state ORDER BY target_key ASC")
+          .all() as unknown as Array<{ target_key: string }>
+      ).map((row) => row.target_key);
+      expect(triageKeys).toEqual([
+        "octocat/legacy-app#issue-3",
+        "octocat/legacy-app#pr-7",
+        "octocat/legacy-app#release",
+      ]);
+
+      const dispatches = repo.listOrbitDispatches();
+      expect(dispatches).toHaveLength(1);
+      expect(dispatches[0]?.repoOwner).toBe("octocat");
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("supports same-named repositories across owners, ambiguity 409s, owner filtering, and scoped pruning", () => {
+    const repo = setup();
+    repo.upsertRepoSnapshot(
+      makeSnapshot({
+        name: "shared-repo",
+        owner: "octocat",
+        url: "https://github.com/octocat/shared-repo",
+        pullRequests: [
+          {
+            number: 1,
+            title: "Octocat PR",
+            body: "",
+            url: "https://github.com/octocat/shared-repo/pull/1",
+            author: "octocat",
+            isBot: false,
+            isDependabot: false,
+            isDraft: false,
+            headRefName: "feat/octo",
+            headSha: "sha-octo",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "APPROVED",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [],
+            commentsCount: 0,
+            additions: 1,
+            deletions: 0,
+            changedFiles: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+    repo.upsertRepoSnapshot(
+      makeSnapshot({
+        name: "shared-repo",
+        owner: "acme-org",
+        url: "https://github.com/acme-org/shared-repo",
+        pullRequests: [
+          {
+            number: 1,
+            title: "Acme PR",
+            body: "",
+            url: "https://github.com/acme-org/shared-repo/pull/1",
+            author: "acme-bot",
+            isBot: false,
+            isDependabot: false,
+            isDraft: false,
+            headRefName: "feat/acme",
+            headSha: "sha-acme",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "APPROVED",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [],
+            commentsCount: 0,
+            additions: 2,
+            deletions: 1,
+            changedFiles: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-03T00:00:00.000Z",
+          },
+        ],
+        issues: [
+          {
+            number: 5,
+            title: "Acme issue",
+            body: "",
+            url: "https://github.com/acme-org/shared-repo/issues/5",
+            author: "dev",
+            labels: [],
+            commentsCount: 0,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-03T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    expect(repo.countRepos()).toBe(2);
+    expect(repo.listOwners()).toEqual(["acme-org", "octocat"]);
+    expect(repo.getRepoByFullName("octocat", "shared-repo")?.owner).toBe("octocat");
+    expect(repo.getRepoByFullName("acme-org", "shared-repo")?.owner).toBe("acme-org");
+
+    expect(() => repo.resolveRepo("shared-repo")).toThrow(/multiple owners/);
+    expect(() => repo.getRepoByName("shared-repo")).toThrow(/multiple owners/);
+    expect(() => repo.updateRepoSettings("shared-repo", { muted: true })).toThrow(/multiple owners/);
+    expect(() =>
+      repo.setSnooze({
+        targetType: "pr",
+        targetKey: "shared-repo#pr-1",
+        untilActivity: true,
+      }),
+    ).toThrow(/multiple owners/);
+
+    // Snoozing one owner's PR does not affect the other owner's PR
+    repo.setSnooze({
+      targetType: "pr",
+      targetKey: buildPrTargetKey("shared-repo", 1, "octocat"),
+      untilActivity: true,
+    });
+    repo.setSnooze({
+      targetType: "issue",
+      targetKey: buildIssueTargetKey("shared-repo", 5, "acme-org"),
+      until: new Date(Date.now() + 60_000).toISOString(),
+    });
+
+    const allQueue = repo.getActionQueue({}, makeLiveState());
+    expect(allQueue.owners).toEqual(["acme-org", "octocat"]);
+    expect(allQueue.readyToMerge.map((p) => p.repoOwner)).toEqual(["acme-org"]);
+    expect(allQueue.openIssues).toHaveLength(0);
+
+    const acmeQueue = repo.getActionQueue({ owner: "ACME-ORG", includeSnoozed: true }, makeLiveState());
+    expect(acmeQueue.readyToMerge).toHaveLength(1);
+    expect(acmeQueue.readyToMerge[0]?.repoOwner).toBe("acme-org");
+    expect(acmeQueue.openIssues).toHaveLength(1);
+    expect(acmeQueue.openIssues[0]?.repoOwner).toBe("acme-org");
+
+    const searchQueue = repo.getActionQueue(
+      { search: "acme-org/shared-repo", includeSnoozed: true },
+      makeLiveState(),
+    );
+    expect(searchQueue.readyToMerge).toHaveLength(1);
+    expect(searchQueue.readyToMerge[0]?.repoOwner).toBe("acme-org");
+
+    expect(repo.listRepos({ owner: "octocat" }, makeLiveState()).map((r) => r.fullName)).toEqual([
+      "octocat/shared-repo",
+    ]);
+
+    // Scoped pruning only deletes repos belonging to scopedOwners
+    const deleted = repo.pruneMissingRepos([], new Set(["acme-org"]));
+    expect(deleted).toBe(1);
+    expect(repo.getRepoByFullName("acme-org", "shared-repo")).toBeNull();
+    expect(repo.getRepoByFullName("octocat", "shared-repo")).not.toBeNull();
+  });
+
+  it("deduplicates case-variant triage_state snooze keys and clears them on remote activity", () => {
+    const db = openDatabase(":memory:");
+    openDbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    repo.upsertRepoSnapshot(
+      makeSnapshot({
+        owner: "acme-org",
+        name: "shared-app",
+        pullRequests: [
+          {
+            number: 1,
+            title: "Initial PR",
+            body: "",
+            url: "https://github.com/acme-org/shared-app/pull/1",
+            author: "dev",
+            isBot: false,
+            isDependabot: false,
+            isDraft: false,
+            headRefName: "feat/one",
+            headSha: "sha1",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "NONE",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [],
+            commentsCount: 0,
+            additions: 1,
+            deletions: 0,
+            changedFiles: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    repo.setSnooze({
+      targetType: "pr",
+      targetKey: "ACME-ORG/shared-app#pr-1",
+      untilActivity: true,
+    });
+    repo.setSnooze({
+      targetType: "pr",
+      targetKey: "acme-org/shared-app#pr-1",
+      untilActivity: true,
+    });
+
+    const rowCount = db
+      .prepare("SELECT COUNT(*) AS count FROM triage_state WHERE target_type = 'pr'")
+      .get() as { count: number };
+    expect(rowCount.count).toBe(1);
+
+    repo.upsertRepoSnapshot(
+      makeSnapshot({
+        owner: "acme-org",
+        name: "shared-app",
+        pullRequests: [
+          {
+            number: 1,
+            title: "Initial PR",
+            body: "",
+            url: "https://github.com/acme-org/shared-app/pull/1",
+            author: "dev",
+            isBot: false,
+            isDependabot: false,
+            isDraft: false,
+            headRefName: "feat/one",
+            headSha: "sha2",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "NONE",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [],
+            commentsCount: 1,
+            additions: 1,
+            deletions: 0,
+            changedFiles: 1,
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    const queue = repo.getActionQueue({}, makeLiveState());
+    expect(queue.readyToMerge.map((p) => p.number)).toEqual([1]);
+
+    const afterCount = db
+      .prepare("SELECT COUNT(*) AS count FROM triage_state WHERE target_type = 'pr'")
+      .get() as { count: number };
+    expect(afterCount.count).toBe(0);
   });
 });

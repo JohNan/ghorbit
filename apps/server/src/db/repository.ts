@@ -4,6 +4,7 @@ import {
   buildIssueTargetKey,
   buildPrTargetKey,
   buildReleaseTargetKey,
+  buildRepoFullName,
   type CiCheck,
   type CiState,
   type CommitSummary,
@@ -15,6 +16,7 @@ import {
   type OrbitDispatchAction,
   type OrbitDispatchRecord,
   type OrbitSession,
+  parseRepoFullName,
   type PullRequest,
   type ReleaseRecord,
   type ReleaseStatusType,
@@ -30,6 +32,16 @@ import {
   type WorkflowInput,
 } from "@ghorbit/shared";
 import { HttpError } from "../middleware/security.js";
+
+export interface StoredRepoMeta {
+  fullName: string;
+  name: string;
+  owner: string;
+  defaultBranch: string;
+  allowedMergeMethods: MergeMethod[];
+  muted: boolean;
+  pinned: boolean;
+}
 
 export interface RepoSnapshotPr {
   number: number;
@@ -114,6 +126,7 @@ export interface RepoEnrichmentUpdate {
 
 export interface QueueFilters {
   group?: string;
+  owner?: string;
   visibility?: "all" | "public" | "private";
   includeSnoozed?: boolean;
   search?: string;
@@ -122,6 +135,7 @@ export interface QueueFilters {
 
 export interface RepoListFilters {
   group?: string;
+  owner?: string;
   visibility?: "all" | "public" | "private";
   search?: string;
   includeMuted?: boolean;
@@ -132,7 +146,8 @@ export interface LiveOrbitState {
   orbitEnabled: boolean;
   orbitConnected: boolean;
   orbitPublicUrl: string | null;
-  localWorkspaceExists: (repoName: string) => boolean;
+  localWorkspaceExists: (repoName: string, owner?: string) => boolean;
+  resolveOrbitSession?: (owner: string, repoName: string) => OrbitSession | null;
 }
 
 export interface LiveState extends LiveOrbitState {
@@ -140,8 +155,9 @@ export interface LiveState extends LiveOrbitState {
 }
 
 interface RepoRow {
-  name: string;
+  full_name: string;
   owner: string;
+  name: string;
   description: string | null;
   url: string;
   is_private: number;
@@ -164,6 +180,16 @@ interface RepoRow {
   workflows_sha: string | null;
 }
 
+interface StoredRepoMetaRow {
+  full_name: string;
+  name: string;
+  owner: string;
+  default_branch: string;
+  allowed_merge_methods_json: string;
+  muted: number;
+  pinned: number;
+}
+
 interface GroupRow {
   id: string;
   name: string;
@@ -173,12 +199,12 @@ interface GroupRow {
 }
 
 interface AssignmentRow {
-  repo_name: string;
+  repo_full_name: string;
   group_id: string;
 }
 
 interface PrRow {
-  repo_name: string;
+  repo_full_name: string;
   number: number;
   title: string;
   body: string;
@@ -204,7 +230,7 @@ interface PrRow {
 }
 
 interface IssueRow {
-  repo_name: string;
+  repo_full_name: string;
   number: number;
   title: string;
   body: string;
@@ -217,7 +243,7 @@ interface IssueRow {
 }
 
 interface ReleaseRow {
-  repo_name: string;
+  repo_full_name: string;
   id: number;
   node_id: string | null;
   tag_name: string;
@@ -233,7 +259,7 @@ interface ReleaseRow {
 }
 
 interface WorkflowRow {
-  repo_name: string;
+  repo_full_name: string;
   file_name: string;
   path: string;
   name: string;
@@ -253,6 +279,7 @@ interface TriageRow {
 interface OrbitDispatchRow {
   id: number;
   repo_name: string;
+  repo_owner: string | null;
   target_type: string | null;
   target_number: number | null;
   action: string;
@@ -283,6 +310,8 @@ const RELEASE_STATUS_ACTIONABLE = new Set<ReleaseStatusType>([
   "unreleased_commits",
 ]);
 
+const TARGET_KEY_REGEX = /^([^#]+)(#(?:pr-\d+|issue-\d+|release))$/;
+
 function parseJsonArray<T>(raw: string): T[] {
   try {
     const parsed: unknown = JSON.parse(raw);
@@ -290,6 +319,18 @@ function parseJsonArray<T>(raw: string): T[] {
   } catch {
     return [];
   }
+}
+
+function mapStoredRepoMeta(row: StoredRepoMetaRow): StoredRepoMeta {
+  return {
+    fullName: row.full_name,
+    name: row.name,
+    owner: row.owner,
+    defaultBranch: row.default_branch,
+    allowedMergeMethods: parseJsonArray<MergeMethod>(row.allowed_merge_methods_json),
+    muted: row.muted === 1,
+    pinned: row.pinned === 1,
+  };
 }
 
 export function pickDefaultMergeMethod(allowed: MergeMethod[]): MergeMethod {
@@ -409,7 +450,7 @@ export function computeReleaseStatus(input: {
 }
 
 function triageMapKey(targetType: string, targetKey: string): string {
-  return `${targetType}::${targetKey}`;
+  return `${targetType}::${targetKey.toLowerCase()}`;
 }
 
 function matchesSearch(haystacks: Array<string | number | null | undefined>, search?: string): boolean {
@@ -440,6 +481,17 @@ function matchesGroup(repoGroups: string[], group?: string): boolean {
     return true;
   }
   return repoGroups.includes(group);
+}
+
+function matchesOwner(repoOwner: string, filterOwner?: string): boolean {
+  if (!filterOwner) {
+    return true;
+  }
+  const trimmed = filterOwner.trim();
+  if (!trimmed || trimmed.toLowerCase() === "all") {
+    return true;
+  }
+  return repoOwner.toLowerCase() === trimmed.toLowerCase();
 }
 
 export class GhorbitRepository {
@@ -485,11 +537,21 @@ export class GhorbitRepository {
     return atIso;
   }
 
+  public listOwners(): string[] {
+    const rows = this.db
+      .prepare("SELECT DISTINCT owner FROM repos ORDER BY owner COLLATE NOCASE ASC")
+      .all() as unknown as Array<{ owner: string }>;
+    return rows.map((row) => row.owner);
+  }
+
   public upsertRepoSnapshot(snapshot: RepoSnapshot): void {
     this.withTransaction(() => {
+      const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
       const existing = this.db
-        .prepare("SELECT manual_groups FROM repos WHERE name = ?")
-        .get(snapshot.name) as { manual_groups: number } | undefined;
+        .prepare("SELECT full_name, manual_groups FROM repos WHERE full_name = ?")
+        .get(fullName) as { full_name: string; manual_groups: number } | undefined;
+
+      const canonicalFullName = existing?.full_name ?? fullName;
 
       const allowedMethods: MergeMethod[] =
         snapshot.allowedMergeMethods.length > 0
@@ -499,12 +561,13 @@ export class GhorbitRepository {
       this.db
         .prepare(
           `INSERT INTO repos (
-            name, owner, description, url, is_private, primary_language, topics_json,
+            full_name, owner, name, description, url, is_private, primary_language, topics_json,
             default_branch, default_branch_sha, default_branch_ci, allowed_merge_methods_json,
             pushed_at, updated_at
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-          ON CONFLICT(name) DO UPDATE SET
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON CONFLICT(full_name) DO UPDATE SET
             owner = excluded.owner,
+            name = excluded.name,
             description = excluded.description,
             url = excluded.url,
             is_private = excluded.is_private,
@@ -518,8 +581,9 @@ export class GhorbitRepository {
             updated_at = excluded.updated_at`,
         )
         .run(
-          snapshot.name,
+          fullName,
           snapshot.owner,
+          snapshot.name,
           snapshot.description,
           snapshot.url,
           snapshot.isPrivate ? 1 : 0,
@@ -546,22 +610,24 @@ export class GhorbitRepository {
           ),
         );
         this.db
-          .prepare("DELETE FROM repo_group_assignments WHERE repo_name = ?")
-          .run(snapshot.name);
+          .prepare("DELETE FROM repo_group_assignments WHERE repo_full_name = ?")
+          .run(canonicalFullName);
         const insertAssignment = this.db.prepare(
-          "INSERT OR IGNORE INTO repo_group_assignments (repo_name, group_id) VALUES (?, ?)",
+          "INSERT OR IGNORE INTO repo_group_assignments (repo_full_name, group_id) VALUES (?, ?)",
         );
         for (const groupId of inferred) {
           if (existingGroupIds.has(groupId)) {
-            insertAssignment.run(snapshot.name, groupId);
+            insertAssignment.run(canonicalFullName, groupId);
           }
         }
       }
 
-      this.db.prepare("DELETE FROM pull_requests WHERE repo_name = ?").run(snapshot.name);
+      this.db
+        .prepare("DELETE FROM pull_requests WHERE repo_full_name = ?")
+        .run(canonicalFullName);
       const insertPr = this.db.prepare(
         `INSERT INTO pull_requests (
-          repo_name, number, title, body, url, author, is_bot, is_dependabot, is_draft,
+          repo_full_name, number, title, body, url, author, is_bot, is_dependabot, is_draft,
           head_ref_name, head_sha, base_ref_name, mergeable, review_decision, ci_state,
           ci_checks_json, labels_json, comments_count, additions, deletions, changed_files,
           created_at, updated_at
@@ -569,7 +635,7 @@ export class GhorbitRepository {
       );
       for (const pr of snapshot.pullRequests) {
         insertPr.run(
-          snapshot.name,
+          canonicalFullName,
           pr.number,
           pr.title,
           pr.body,
@@ -595,16 +661,16 @@ export class GhorbitRepository {
         );
       }
 
-      this.db.prepare("DELETE FROM issues WHERE repo_name = ?").run(snapshot.name);
+      this.db.prepare("DELETE FROM issues WHERE repo_full_name = ?").run(canonicalFullName);
       const insertIssue = this.db.prepare(
         `INSERT INTO issues (
-          repo_name, number, title, body, url, author, labels_json, comments_count,
+          repo_full_name, number, title, body, url, author, labels_json, comments_count,
           created_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const issue of snapshot.issues) {
         insertIssue.run(
-          snapshot.name,
+          canonicalFullName,
           issue.number,
           issue.title,
           issue.body,
@@ -617,16 +683,16 @@ export class GhorbitRepository {
         );
       }
 
-      this.db.prepare("DELETE FROM releases WHERE repo_name = ?").run(snapshot.name);
+      this.db.prepare("DELETE FROM releases WHERE repo_full_name = ?").run(canonicalFullName);
       const insertRelease = this.db.prepare(
         `INSERT INTO releases (
-          repo_name, id, node_id, tag_name, target_commitish, name, body,
+          repo_full_name, id, node_id, tag_name, target_commitish, name, body,
           is_draft, is_prerelease, url, created_at, published_at, updated_at
         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const release of snapshot.releases) {
         insertRelease.run(
-          snapshot.name,
+          canonicalFullName,
           release.id,
           release.nodeId,
           release.tagName,
@@ -644,17 +710,23 @@ export class GhorbitRepository {
     });
   }
 
-  public pruneMissingRepos(activeRepoNames: string[]): number {
+  public pruneMissingRepos(activeFullNames: string[], scopedOwners?: Set<string>): number {
     return this.withTransaction(() => {
       const existingRows = this.db
-        .prepare("SELECT name FROM repos")
-        .all() as unknown as Array<{ name: string }>;
-      const activeSet = new Set(activeRepoNames);
-      const deleteStmt = this.db.prepare("DELETE FROM repos WHERE name = ?");
+        .prepare("SELECT full_name, owner FROM repos")
+        .all() as unknown as Array<{ full_name: string; owner: string }>;
+      const activeSet = new Set(activeFullNames.map((name) => name.toLowerCase()));
+      const scopedSet = scopedOwners
+        ? new Set(Array.from(scopedOwners, (owner) => owner.toLowerCase()))
+        : null;
+      const deleteStmt = this.db.prepare("DELETE FROM repos WHERE full_name = ?");
       let deleted = 0;
       for (const row of existingRows) {
-        if (!activeSet.has(row.name)) {
-          deleteStmt.run(row.name);
+        if (scopedSet && !scopedSet.has(row.owner.toLowerCase())) {
+          continue;
+        }
+        if (!activeSet.has(row.full_name.toLowerCase())) {
+          deleteStmt.run(row.full_name);
           deleted += 1;
         }
       }
@@ -662,8 +734,68 @@ export class GhorbitRepository {
     });
   }
 
-  public updateRepoEnrichment(repoName: string, update: RepoEnrichmentUpdate): void {
+  public getRepoByFullName(owner: string, repoName: string): StoredRepoMeta | null {
+    const fullName = buildRepoFullName(owner, repoName);
+    const row = this.db
+      .prepare(
+        `SELECT full_name, name, owner, default_branch, allowed_merge_methods_json, muted, pinned
+         FROM repos WHERE full_name = ?`,
+      )
+      .get(fullName) as StoredRepoMetaRow | undefined;
+    if (!row) {
+      return null;
+    }
+    return mapStoredRepoMeta(row);
+  }
+
+  public resolveRepo(repoName: string, owner?: string): StoredRepoMeta | null {
+    if (owner) {
+      return this.getRepoByFullName(owner, repoName);
+    }
+
+    if (repoName.includes("/")) {
+      const parsed = parseRepoFullName(repoName);
+      if (!parsed) {
+        return null;
+      }
+      return this.getRepoByFullName(parsed.owner, parsed.name);
+    }
+
+    const rows = this.db
+      .prepare(
+        `SELECT full_name, name, owner, default_branch, allowed_merge_methods_json, muted, pinned
+         FROM repos WHERE name = ? COLLATE NOCASE ORDER BY owner COLLATE NOCASE ASC`,
+      )
+      .all(repoName) as unknown as StoredRepoMetaRow[];
+
+    if (rows.length === 0) {
+      return null;
+    }
+    if (rows.length === 1) {
+      return mapStoredRepoMeta(rows[0]!);
+    }
+    throw new HttpError(
+      409,
+      `Repository name '${repoName}' exists under multiple owners (${rows.map((r) => r.owner).join(", ")}); specify owner/repo`,
+    );
+  }
+
+  public getRepoByName(repoName: string): StoredRepoMeta | null {
+    return this.resolveRepo(repoName);
+  }
+
+  public updateRepoEnrichment(
+    repoIdentifier: string,
+    update: RepoEnrichmentUpdate,
+    owner?: string,
+  ): void {
     this.withTransaction(() => {
+      const resolved = this.resolveRepo(repoIdentifier, owner);
+      if (!resolved) {
+        return;
+      }
+      const fullName = resolved.fullName;
+
       if (
         update.unreleasedCommitCount !== undefined ||
         update.unreleasedCommits !== undefined ||
@@ -675,9 +807,9 @@ export class GhorbitRepository {
           .prepare(
             `SELECT unreleased_commit_count, unreleased_commits_json, compare_etag,
                     compared_base_ref, compared_head_sha
-             FROM repos WHERE name = ?`,
+             FROM repos WHERE full_name = ?`,
           )
-          .get(repoName) as
+          .get(fullName) as
           | {
               unreleased_commit_count: number;
               unreleased_commits_json: string;
@@ -697,7 +829,7 @@ export class GhorbitRepository {
               compare_etag = ?,
               compared_base_ref = ?,
               compared_head_sha = ?
-             WHERE name = ?`,
+             WHERE full_name = ?`,
           )
           .run(
             update.unreleasedCommitCount ?? current.unreleased_commit_count,
@@ -711,19 +843,19 @@ export class GhorbitRepository {
             update.comparedHeadSha !== undefined
               ? update.comparedHeadSha
               : current.compared_head_sha,
-            repoName,
+            fullName,
           );
       }
 
       if (update.workflows !== undefined) {
-        this.db.prepare("DELETE FROM release_workflows WHERE repo_name = ?").run(repoName);
+        this.db.prepare("DELETE FROM release_workflows WHERE repo_full_name = ?").run(fullName);
         const insertWorkflow = this.db.prepare(
-          `INSERT INTO release_workflows (repo_name, file_name, path, name, url, inputs_json)
+          `INSERT INTO release_workflows (repo_full_name, file_name, path, name, url, inputs_json)
            VALUES (?, ?, ?, ?, ?, ?)`,
         );
         for (const workflow of update.workflows) {
           insertWorkflow.run(
-            repoName,
+            fullName,
             workflow.fileName,
             workflow.path,
             workflow.name,
@@ -735,26 +867,33 @@ export class GhorbitRepository {
 
       if (update.workflowsSha !== undefined) {
         this.db
-          .prepare("UPDATE repos SET workflows_sha = ? WHERE name = ?")
-          .run(update.workflowsSha, repoName);
+          .prepare("UPDATE repos SET workflows_sha = ? WHERE full_name = ?")
+          .run(update.workflowsSha, fullName);
       }
     });
   }
 
-  public getRepoCompareCache(repoName: string): {
+  public getRepoCompareCache(
+    repoIdentifier: string,
+    owner?: string,
+  ): {
     etag: string | null;
     baseRef: string | null;
     headSha: string | null;
     unreleasedCommitCount: number;
     unreleasedCommits: CommitSummary[];
   } | null {
+    const resolved = this.resolveRepo(repoIdentifier, owner);
+    if (!resolved) {
+      return null;
+    }
     const row = this.db
       .prepare(
         `SELECT compare_etag, compared_base_ref, compared_head_sha,
                 unreleased_commit_count, unreleased_commits_json
-         FROM repos WHERE name = ?`,
+         FROM repos WHERE full_name = ?`,
       )
-      .get(repoName) as
+      .get(resolved.fullName) as
       | {
           compare_etag: string | null;
           compared_base_ref: string | null;
@@ -775,26 +914,33 @@ export class GhorbitRepository {
     };
   }
 
-  public getRepoWorkflowsCache(repoName: string): {
+  public getRepoWorkflowsCache(
+    repoIdentifier: string,
+    owner?: string,
+  ): {
     workflowsSha: string | null;
     workflows: ReleaseWorkflow[];
   } | null {
+    const resolved = this.resolveRepo(repoIdentifier, owner);
+    if (!resolved) {
+      return null;
+    }
     const row = this.db
-      .prepare("SELECT workflows_sha FROM repos WHERE name = ?")
-      .get(repoName) as { workflows_sha: string | null } | undefined;
+      .prepare("SELECT workflows_sha FROM repos WHERE full_name = ?")
+      .get(resolved.fullName) as { workflows_sha: string | null } | undefined;
     if (!row) {
       return null;
     }
     const wfRows = this.db
       .prepare(
-        `SELECT repo_name, file_name, path, name, url, inputs_json
-         FROM release_workflows WHERE repo_name = ? ORDER BY file_name ASC`,
+        `SELECT repo_full_name, file_name, path, name, url, inputs_json
+         FROM release_workflows WHERE repo_full_name = ? ORDER BY file_name ASC`,
       )
-      .all(repoName) as unknown as WorkflowRow[];
+      .all(resolved.fullName) as unknown as WorkflowRow[];
     return {
       workflowsSha: row.workflows_sha,
       workflows: wfRows.map((wf) => ({
-        repoName: wf.repo_name,
+        repoName: resolved.name,
         fileName: wf.file_name,
         path: wf.path,
         name: wf.name,
@@ -804,45 +950,10 @@ export class GhorbitRepository {
     };
   }
 
-  public getRepoByName(repoName: string): {
-    name: string;
-    owner: string;
-    defaultBranch: string;
-    allowedMergeMethods: MergeMethod[];
-    muted: boolean;
-    pinned: boolean;
-  } | null {
-    const row = this.db
-      .prepare(
-        `SELECT name, owner, default_branch, allowed_merge_methods_json, muted, pinned
-         FROM repos WHERE name = ?`,
-      )
-      .get(repoName) as
-      | {
-          name: string;
-          owner: string;
-          default_branch: string;
-          allowed_merge_methods_json: string;
-          muted: number;
-          pinned: number;
-        }
-      | undefined;
-    if (!row) {
-      return null;
-    }
-    return {
-      name: row.name,
-      owner: row.owner,
-      defaultBranch: row.default_branch,
-      allowedMergeMethods: parseJsonArray<MergeMethod>(row.allowed_merge_methods_json),
-      muted: row.muted === 1,
-      pinned: row.pinned === 1,
-    };
-  }
-
   public getPullRequest(
-    repoName: string,
+    repoIdentifier: string,
     prNumber: number,
+    owner?: string,
   ): {
     isBot: boolean;
     isDependabot: boolean;
@@ -850,12 +961,16 @@ export class GhorbitRepository {
     ciState: CiState;
     mergeable: MergeableState;
   } | null {
+    const resolved = this.resolveRepo(repoIdentifier, owner);
+    if (!resolved) {
+      return null;
+    }
     const row = this.db
       .prepare(
         `SELECT is_bot, is_dependabot, is_draft, ci_state, mergeable
-         FROM pull_requests WHERE repo_name = ? AND number = ?`,
+         FROM pull_requests WHERE repo_full_name = ? AND number = ?`,
       )
-      .get(repoName, prNumber) as
+      .get(resolved.fullName, prNumber) as
       | {
           is_bot: number;
           is_dependabot: number;
@@ -909,7 +1024,8 @@ export class GhorbitRepository {
     snoozeUntilActivity: boolean;
     isSnoozed: boolean;
   } {
-    const row = triageMap.get(triageMapKey(targetType, targetKey));
+    const mapKey = triageMapKey(targetType, targetKey);
+    const row = triageMap.get(mapKey);
     if (!row) {
       return { snoozedUntil: null, snoozeUntilActivity: false, isSnoozed: false };
     }
@@ -920,9 +1036,9 @@ export class GhorbitRepository {
         Date.parse(remoteUpdatedAt) > Date.parse(row.snoozed_remote_updated_at)
       ) {
         this.db
-          .prepare("DELETE FROM triage_state WHERE target_type = ? AND target_key = ?")
-          .run(targetType, targetKey);
-        triageMap.delete(triageMapKey(targetType, targetKey));
+          .prepare("DELETE FROM triage_state WHERE target_type = ? AND target_key = ? COLLATE NOCASE")
+          .run(targetType, row.target_key);
+        triageMap.delete(mapKey);
         return { snoozedUntil: null, snoozeUntilActivity: false, isSnoozed: false };
       }
       return {
@@ -958,6 +1074,21 @@ export class GhorbitRepository {
     return Date.parse(updatedAt) > Date.parse(lastSeenAt);
   }
 
+  private resolveOrbitSessionForRepo(
+    live: LiveOrbitState,
+    repoRow: RepoRow,
+  ): OrbitSession | null {
+    if (live.resolveOrbitSession) {
+      return live.resolveOrbitSession(repoRow.owner, repoRow.name);
+    }
+    return (
+      live.orbitSessions.get(repoRow.full_name) ??
+      live.orbitSessions.get(repoRow.full_name.toLowerCase()) ??
+      live.orbitSessions.get(repoRow.name) ??
+      null
+    );
+  }
+
   private loadAllRepoBundles(live: LiveOrbitState): {
     repos: RepoSummary[];
     repoMap: Map<string, RepoSummary>;
@@ -970,17 +1101,25 @@ export class GhorbitRepository {
     const triageMap = this.loadTriageMap();
 
     const repoRows = this.db
-      .prepare("SELECT * FROM repos ORDER BY pinned DESC, pushed_at DESC, name ASC")
+      .prepare(
+        "SELECT * FROM repos ORDER BY pinned DESC, pushed_at DESC, owner COLLATE NOCASE ASC, name COLLATE NOCASE ASC",
+      )
       .all() as unknown as RepoRow[];
 
+    const repoRowMap = new Map<string, RepoRow>();
+    for (const row of repoRows) {
+      repoRowMap.set(row.full_name.toLowerCase(), row);
+    }
+
     const assignmentRows = this.db
-      .prepare("SELECT repo_name, group_id FROM repo_group_assignments")
+      .prepare("SELECT repo_full_name, group_id FROM repo_group_assignments")
       .all() as unknown as AssignmentRow[];
     const groupsByRepo = new Map<string, string[]>();
     for (const row of assignmentRows) {
-      const list = groupsByRepo.get(row.repo_name) ?? [];
+      const key = row.repo_full_name.toLowerCase();
+      const list = groupsByRepo.get(key) ?? [];
       list.push(row.group_id);
-      groupsByRepo.set(row.repo_name, list);
+      groupsByRepo.set(key, list);
     }
 
     const workflowRows = this.db
@@ -988,16 +1127,21 @@ export class GhorbitRepository {
       .all() as unknown as WorkflowRow[];
     const workflowsByRepo = new Map<string, ReleaseWorkflow[]>();
     for (const row of workflowRows) {
-      const list = workflowsByRepo.get(row.repo_name) ?? [];
+      const key = row.repo_full_name.toLowerCase();
+      const repoRow = repoRowMap.get(key);
+      if (!repoRow) {
+        continue;
+      }
+      const list = workflowsByRepo.get(key) ?? [];
       list.push({
-        repoName: row.repo_name,
+        repoName: repoRow.name,
         fileName: row.file_name,
         path: row.path,
         name: row.name,
         url: row.url,
         inputs: parseJsonArray<WorkflowInput>(row.inputs_json),
       });
-      workflowsByRepo.set(row.repo_name, list);
+      workflowsByRepo.set(key, list);
     }
 
     const releaseRows = this.db
@@ -1005,11 +1149,16 @@ export class GhorbitRepository {
       .all() as unknown as ReleaseRow[];
     const releasesByRepo = new Map<string, ReleaseRecord[]>();
     for (const row of releaseRows) {
-      const list = releasesByRepo.get(row.repo_name) ?? [];
+      const key = row.repo_full_name.toLowerCase();
+      const repoRow = repoRowMap.get(key);
+      if (!repoRow) {
+        continue;
+      }
+      const list = releasesByRepo.get(key) ?? [];
       list.push({
         id: row.id,
         nodeId: row.node_id,
-        repoName: row.repo_name,
+        repoName: repoRow.name,
         tagName: row.tag_name,
         targetCommitish: row.target_commitish,
         name: row.name,
@@ -1021,7 +1170,7 @@ export class GhorbitRepository {
         publishedAt: row.published_at,
         updatedAt: row.updated_at,
       });
-      releasesByRepo.set(row.repo_name, list);
+      releasesByRepo.set(key, list);
     }
 
     const prRows = this.db
@@ -1032,26 +1181,22 @@ export class GhorbitRepository {
       .prepare("SELECT * FROM issues ORDER BY updated_at DESC")
       .all() as unknown as IssueRow[];
 
-    const repoRowMap = new Map<string, RepoRow>();
-    for (const row of repoRows) {
-      repoRowMap.set(row.name, row);
-    }
-
     const humanPrCountByRepo = new Map<string, number>();
     const botPrCountByRepo = new Map<string, number>();
     const openIssueCountByRepo = new Map<string, number>();
 
     const prs: PullRequest[] = [];
     for (const row of prRows) {
-      const repoRow = repoRowMap.get(row.repo_name);
+      const repoKey = row.repo_full_name.toLowerCase();
+      const repoRow = repoRowMap.get(repoKey);
       if (!repoRow) {
         continue;
       }
       const isBot = row.is_bot === 1;
       if (isBot) {
-        botPrCountByRepo.set(row.repo_name, (botPrCountByRepo.get(row.repo_name) ?? 0) + 1);
+        botPrCountByRepo.set(repoKey, (botPrCountByRepo.get(repoKey) ?? 0) + 1);
       } else {
-        humanPrCountByRepo.set(row.repo_name, (humanPrCountByRepo.get(row.repo_name) ?? 0) + 1);
+        humanPrCountByRepo.set(repoKey, (humanPrCountByRepo.get(repoKey) ?? 0) + 1);
       }
 
       const allowedMethods = parseJsonArray<MergeMethod>(repoRow.allowed_merge_methods_json);
@@ -1060,16 +1205,16 @@ export class GhorbitRepository {
       const snooze = this.evaluateSnooze(
         triageMap,
         "pr",
-        buildPrTargetKey(row.repo_name, row.number),
+        buildPrTargetKey(repoRow.name, row.number, repoRow.owner),
         row.updated_at,
         nowMs,
       );
 
       prs.push({
         repoOwner: repoRow.owner,
-        repoName: row.repo_name,
+        repoName: repoRow.name,
         repoIsPrivate: repoRow.is_private === 1,
-        repoGroups: groupsByRepo.get(row.repo_name) ?? [],
+        repoGroups: groupsByRepo.get(repoKey) ?? [],
         repoAllowedMergeMethods: safeAllowed,
         repoDefaultMergeMethod: pickDefaultMergeMethod(safeAllowed),
         number: row.number,
@@ -1098,31 +1243,32 @@ export class GhorbitRepository {
         snoozeUntilActivity: snooze.snoozeUntilActivity,
         isSnoozed: snooze.isSnoozed,
         isUnread: this.isItemUnread(row.updated_at, lastSeenAt),
-        orbitSession: live.orbitSessions.get(row.repo_name) ?? null,
-        localWorkspaceExists: live.localWorkspaceExists(row.repo_name),
+        orbitSession: this.resolveOrbitSessionForRepo(live, repoRow),
+        localWorkspaceExists: live.localWorkspaceExists(repoRow.name, repoRow.owner),
       });
     }
 
     const issues: Issue[] = [];
     for (const row of issueRows) {
-      const repoRow = repoRowMap.get(row.repo_name);
+      const repoKey = row.repo_full_name.toLowerCase();
+      const repoRow = repoRowMap.get(repoKey);
       if (!repoRow) {
         continue;
       }
-      openIssueCountByRepo.set(row.repo_name, (openIssueCountByRepo.get(row.repo_name) ?? 0) + 1);
+      openIssueCountByRepo.set(repoKey, (openIssueCountByRepo.get(repoKey) ?? 0) + 1);
       const snooze = this.evaluateSnooze(
         triageMap,
         "issue",
-        buildIssueTargetKey(row.repo_name, row.number),
+        buildIssueTargetKey(repoRow.name, row.number, repoRow.owner),
         row.updated_at,
         nowMs,
       );
 
       issues.push({
         repoOwner: repoRow.owner,
-        repoName: row.repo_name,
+        repoName: repoRow.name,
         repoIsPrivate: repoRow.is_private === 1,
-        repoGroups: groupsByRepo.get(row.repo_name) ?? [],
+        repoGroups: groupsByRepo.get(repoKey) ?? [],
         number: row.number,
         title: row.title,
         body: row.body,
@@ -1136,18 +1282,19 @@ export class GhorbitRepository {
         snoozeUntilActivity: snooze.snoozeUntilActivity,
         isSnoozed: snooze.isSnoozed,
         isUnread: this.isItemUnread(row.updated_at, lastSeenAt),
-        orbitSession: live.orbitSessions.get(row.repo_name) ?? null,
-        localWorkspaceExists: live.localWorkspaceExists(row.repo_name),
+        orbitSession: this.resolveOrbitSessionForRepo(live, repoRow),
+        localWorkspaceExists: live.localWorkspaceExists(repoRow.name, repoRow.owner),
       });
     }
 
     const repos: RepoSummary[] = [];
     const repoMap = new Map<string, RepoSummary>();
     for (const row of repoRows) {
+      const repoKey = row.full_name.toLowerCase();
       const allowedMethods = parseJsonArray<MergeMethod>(row.allowed_merge_methods_json);
       const safeAllowed: MergeMethod[] =
         allowedMethods.length > 0 ? allowedMethods : ["squash", "merge", "rebase"];
-      const repoReleases = releasesByRepo.get(row.name) ?? [];
+      const repoReleases = releasesByRepo.get(repoKey) ?? [];
       const draftReleases = repoReleases.filter((r) => r.isDraft);
       const latestRelease = repoReleases.find((r) => !r.isDraft && !r.isPrerelease) ?? null;
       const latestPrerelease = repoReleases.find((r) => !r.isDraft && r.isPrerelease) ?? null;
@@ -1166,7 +1313,7 @@ export class GhorbitRepository {
       const snooze = this.evaluateSnooze(
         triageMap,
         "release",
-        buildReleaseTargetKey(row.name),
+        buildReleaseTargetKey(row.name, row.owner),
         releaseRemoteUpdatedAt,
         nowMs,
       );
@@ -1174,7 +1321,7 @@ export class GhorbitRepository {
       const summary: RepoSummary = {
         owner: row.owner,
         name: row.name,
-        fullName: `${row.owner}/${row.name}`,
+        fullName: buildRepoFullName(row.owner, row.name),
         description: row.description,
         url: row.url,
         isPrivate: row.is_private === 1,
@@ -1187,22 +1334,22 @@ export class GhorbitRepository {
         defaultMergeMethod: pickDefaultMergeMethod(safeAllowed),
         pushedAt: row.pushed_at,
         updatedAt: row.updated_at,
-        groups: groupsByRepo.get(row.name) ?? [],
+        groups: groupsByRepo.get(repoKey) ?? [],
         manualGroups: row.manual_groups === 1,
         muted: row.muted === 1,
         pinned: row.pinned === 1,
-        humanPrCount: humanPrCountByRepo.get(row.name) ?? 0,
-        botPrCount: botPrCountByRepo.get(row.name) ?? 0,
-        openIssueCount: openIssueCountByRepo.get(row.name) ?? 0,
+        humanPrCount: humanPrCountByRepo.get(repoKey) ?? 0,
+        botPrCount: botPrCountByRepo.get(repoKey) ?? 0,
+        openIssueCount: openIssueCountByRepo.get(repoKey) ?? 0,
         releaseStatus,
         unreleasedCommitCount: row.unreleased_commit_count,
         unreleasedCommits: parseJsonArray<CommitSummary>(row.unreleased_commits_json),
         latestRelease,
         latestPrerelease,
         draftReleases,
-        releaseWorkflows: workflowsByRepo.get(row.name) ?? [],
-        orbitSession: live.orbitSessions.get(row.name) ?? null,
-        localWorkspaceExists: live.localWorkspaceExists(row.name),
+        releaseWorkflows: workflowsByRepo.get(repoKey) ?? [],
+        orbitSession: this.resolveOrbitSessionForRepo(live, row),
+        localWorkspaceExists: live.localWorkspaceExists(row.name, row.owner),
         snoozedUntil: snooze.snoozedUntil,
         snoozeUntilActivity: snooze.snoozeUntilActivity,
         isSnoozed: snooze.isSnoozed,
@@ -1210,7 +1357,7 @@ export class GhorbitRepository {
       };
 
       repos.push(summary);
-      repoMap.set(summary.name, summary);
+      repoMap.set(repoKey, summary);
     }
 
     return { repos, repoMap, prs, issues, releasesByRepo };
@@ -1222,6 +1369,9 @@ export class GhorbitRepository {
       if (!filters.includeMuted && repo.muted) {
         return false;
       }
+      if (!matchesOwner(repo.owner, filters.owner)) {
+        return false;
+      }
       if (!matchesGroup(repo.groups, filters.group)) {
         return false;
       }
@@ -1229,24 +1379,44 @@ export class GhorbitRepository {
         return false;
       }
       return matchesSearch(
-        [repo.name, repo.fullName, repo.description, repo.primaryLanguage, ...repo.topics],
+        [
+          repo.owner,
+          repo.name,
+          repo.fullName,
+          repo.description,
+          repo.primaryLanguage,
+          ...repo.topics,
+        ],
         filters.search,
       );
     });
   }
 
-  public getRepoDetail(repoName: string, live: LiveOrbitState): RepoDetailResponse | null {
+  public getRepoDetail(
+    repoIdentifier: string,
+    live: LiveOrbitState,
+    owner?: string,
+  ): RepoDetailResponse | null {
+    const resolved = this.resolveRepo(repoIdentifier, owner);
+    if (!resolved) {
+      return null;
+    }
+    const repoKey = resolved.fullName.toLowerCase();
     const { repoMap, prs, issues, releasesByRepo } = this.loadAllRepoBundles(live);
-    const repo = repoMap.get(repoName);
+    const repo = repoMap.get(repoKey);
     if (!repo) {
       return null;
     }
 
     return {
       repo,
-      pullRequests: prs.filter((pr) => pr.repoName === repoName),
-      issues: issues.filter((issue) => issue.repoName === repoName),
-      releases: releasesByRepo.get(repoName) ?? [],
+      pullRequests: prs.filter(
+        (pr) => buildRepoFullName(pr.repoOwner, pr.repoName).toLowerCase() === repoKey,
+      ),
+      issues: issues.filter(
+        (issue) => buildRepoFullName(issue.repoOwner, issue.repoName).toLowerCase() === repoKey,
+      ),
+      releases: releasesByRepo.get(repoKey) ?? [],
       orbitEnabled: live.orbitEnabled,
       orbitConnected: live.orbitConnected,
       orbitPublicUrl: live.orbitPublicUrl,
@@ -1256,6 +1426,7 @@ export class GhorbitRepository {
   public getActionQueue(filters: QueueFilters, live: LiveState): ActionQueueResponse {
     const { repos, repoMap, prs, issues } = this.loadAllRepoBundles(live);
     const groups = this.listGroups();
+    const owners = this.listOwners();
 
     const includeSnoozed = filters.includeSnoozed === true;
     const showMuted = filters.showMuted === true;
@@ -1265,6 +1436,9 @@ export class GhorbitRepository {
         return false;
       }
       if (!showMuted && repo.muted) {
+        return false;
+      }
+      if (!matchesOwner(repo.owner, filters.owner)) {
         return false;
       }
       if (!matchesGroup(repo.groups, filters.group)) {
@@ -1278,7 +1452,8 @@ export class GhorbitRepository {
     const dependabotPrs: PullRequest[] = [];
 
     for (const pr of prs) {
-      if (!repoAllowed(repoMap.get(pr.repoName))) {
+      const repoKey = buildRepoFullName(pr.repoOwner, pr.repoName).toLowerCase();
+      if (!repoAllowed(repoMap.get(repoKey))) {
         continue;
       }
       if (!includeSnoozed && pr.isSnoozed) {
@@ -1286,7 +1461,16 @@ export class GhorbitRepository {
       }
       if (
         !matchesSearch(
-          [pr.repoName, pr.number, pr.title, pr.author, pr.headRefName, pr.body],
+          [
+            pr.repoOwner,
+            pr.repoName,
+            `${pr.repoOwner}/${pr.repoName}`,
+            pr.number,
+            pr.title,
+            pr.author,
+            pr.headRefName,
+            pr.body,
+          ],
           filters.search,
         )
       ) {
@@ -1333,7 +1517,9 @@ export class GhorbitRepository {
         }
         return matchesSearch(
           [
+            repo.owner,
             repo.name,
+            repo.fullName,
             repo.description,
             repo.latestRelease?.tagName,
             repo.latestPrerelease?.tagName,
@@ -1352,14 +1538,23 @@ export class GhorbitRepository {
 
     const openIssues = issues
       .filter((issue) => {
-        if (!repoAllowed(repoMap.get(issue.repoName))) {
+        const repoKey = buildRepoFullName(issue.repoOwner, issue.repoName).toLowerCase();
+        if (!repoAllowed(repoMap.get(repoKey))) {
           return false;
         }
         if (!includeSnoozed && issue.isSnoozed) {
           return false;
         }
         return matchesSearch(
-          [issue.repoName, issue.number, issue.title, issue.author, issue.body],
+          [
+            issue.repoOwner,
+            issue.repoName,
+            `${issue.repoOwner}/${issue.repoName}`,
+            issue.number,
+            issue.title,
+            issue.author,
+            issue.body,
+          ],
           filters.search,
         );
       })
@@ -1385,6 +1580,7 @@ export class GhorbitRepository {
       openIssues,
       dependabotPrs,
       groups,
+      owners,
       counts: {
         readyToMerge: readyToMerge.length,
         prsNeedingAttention: prsNeedingAttention.length,
@@ -1407,7 +1603,7 @@ export class GhorbitRepository {
     const rows = this.db
       .prepare(
         `SELECT g.id, g.name, g.color, g.sort_order,
-                COUNT(a.repo_name) AS repo_count
+                COUNT(a.repo_full_name) AS repo_count
          FROM repo_groups g
          LEFT JOIN repo_group_assignments a ON a.group_id = g.id
          GROUP BY g.id
@@ -1480,22 +1676,26 @@ export class GhorbitRepository {
     }
   }
 
-  public updateRepoSettings(repoName: string, patch: RepoSettingsPatch): void {
+  public updateRepoSettings(
+    repoIdentifier: string,
+    patch: RepoSettingsPatch,
+    owner?: string,
+  ): void {
     this.withTransaction(() => {
-      const existing = this.db
-        .prepare("SELECT name, muted, pinned FROM repos WHERE name = ?")
-        .get(repoName) as { name: string; muted: number; pinned: number } | undefined;
-      if (!existing) {
-        throw new HttpError(404, `Repository '${repoName}' not found`);
+      const resolved = this.resolveRepo(repoIdentifier, owner);
+      if (!resolved) {
+        const label = owner ? `${owner}/${repoIdentifier}` : repoIdentifier;
+        throw new HttpError(404, `Repository '${label}' not found`);
       }
+      const fullName = resolved.fullName;
 
       if (patch.muted !== undefined || patch.pinned !== undefined) {
         this.db
-          .prepare("UPDATE repos SET muted = ?, pinned = ? WHERE name = ?")
+          .prepare("UPDATE repos SET muted = ?, pinned = ? WHERE full_name = ?")
           .run(
-            patch.muted !== undefined ? (patch.muted ? 1 : 0) : existing.muted,
-            patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : existing.pinned,
-            repoName,
+            patch.muted !== undefined ? (patch.muted ? 1 : 0) : resolved.muted ? 1 : 0,
+            patch.pinned !== undefined ? (patch.pinned ? 1 : 0) : resolved.pinned ? 1 : 0,
+            fullName,
           );
       }
 
@@ -1510,47 +1710,84 @@ export class GhorbitRepository {
             throw new HttpError(400, `Unknown group '${groupId}'`);
           }
         }
-        this.db.prepare("UPDATE repos SET manual_groups = 1 WHERE name = ?").run(repoName);
-        this.db.prepare("DELETE FROM repo_group_assignments WHERE repo_name = ?").run(repoName);
+        this.db
+          .prepare("UPDATE repos SET manual_groups = 1 WHERE full_name = ?")
+          .run(fullName);
+        this.db
+          .prepare("DELETE FROM repo_group_assignments WHERE repo_full_name = ?")
+          .run(fullName);
         const insertAssignment = this.db.prepare(
-          "INSERT OR IGNORE INTO repo_group_assignments (repo_name, group_id) VALUES (?, ?)",
+          "INSERT OR IGNORE INTO repo_group_assignments (repo_full_name, group_id) VALUES (?, ?)",
         );
         for (const groupId of patch.groupIds) {
-          insertAssignment.run(repoName, groupId);
+          insertAssignment.run(fullName, groupId);
         }
       }
     });
   }
 
+  private normalizeTargetKey(targetKey: string, allowAmbiguous: boolean): string {
+    const match = TARGET_KEY_REGEX.exec(targetKey);
+    if (!match?.[1] || !match[2]) {
+      return targetKey;
+    }
+    const repoPart = match[1];
+    const suffix = match[2];
+
+    if (repoPart.includes("/")) {
+      const resolved = this.resolveRepo(repoPart);
+      return resolved ? `${resolved.fullName}${suffix}` : targetKey;
+    }
+
+    try {
+      const resolved = this.resolveRepo(repoPart);
+      return resolved ? `${resolved.fullName}${suffix}` : targetKey;
+    } catch (error) {
+      if (allowAmbiguous) {
+        return targetKey;
+      }
+      throw error;
+    }
+  }
+
   private lookupTargetRemoteUpdatedAt(targetType: SnoozeTargetType, targetKey: string): string {
-    if (targetType === "pr") {
-      const match = /^([^#]+)#pr-(\d+)$/.exec(targetKey);
-      if (match?.[1] && match[2]) {
-        const row = this.db
-          .prepare("SELECT updated_at FROM pull_requests WHERE repo_name = ? AND number = ?")
-          .get(match[1], Number(match[2])) as { updated_at: string } | undefined;
-        if (row) {
-          return row.updated_at;
-        }
-      }
-    } else if (targetType === "issue") {
-      const match = /^([^#]+)#issue-(\d+)$/.exec(targetKey);
-      if (match?.[1] && match[2]) {
-        const row = this.db
-          .prepare("SELECT updated_at FROM issues WHERE repo_name = ? AND number = ?")
-          .get(match[1], Number(match[2])) as { updated_at: string } | undefined;
-        if (row) {
-          return row.updated_at;
-        }
-      }
-    } else if (targetType === "release") {
-      const match = /^([^#]+)#release$/.exec(targetKey);
-      if (match?.[1]) {
-        const row = this.db
-          .prepare("SELECT COALESCE(pushed_at, updated_at) AS ts FROM repos WHERE name = ?")
-          .get(match[1]) as { ts: string } | undefined;
-        if (row) {
-          return row.ts;
+    const match = TARGET_KEY_REGEX.exec(targetKey);
+    if (match?.[1] && match[2]) {
+      const repoPart = match[1];
+      const suffix = match[2];
+      const resolved = this.resolveRepo(repoPart);
+      const repoFullName = resolved?.fullName ?? (repoPart.includes("/") ? repoPart : null);
+
+      if (repoFullName) {
+        if (targetType === "pr") {
+          const numMatch = /^#pr-(\d+)$/.exec(suffix);
+          if (numMatch?.[1]) {
+            const row = this.db
+              .prepare(
+                "SELECT updated_at FROM pull_requests WHERE repo_full_name = ? AND number = ?",
+              )
+              .get(repoFullName, Number(numMatch[1])) as { updated_at: string } | undefined;
+            if (row) {
+              return row.updated_at;
+            }
+          }
+        } else if (targetType === "issue") {
+          const numMatch = /^#issue-(\d+)$/.exec(suffix);
+          if (numMatch?.[1]) {
+            const row = this.db
+              .prepare("SELECT updated_at FROM issues WHERE repo_full_name = ? AND number = ?")
+              .get(repoFullName, Number(numMatch[1])) as { updated_at: string } | undefined;
+            if (row) {
+              return row.updated_at;
+            }
+          }
+        } else if (targetType === "release" && suffix === "#release") {
+          const row = this.db
+            .prepare("SELECT COALESCE(pushed_at, updated_at) AS ts FROM repos WHERE full_name = ?")
+            .get(repoFullName) as { ts: string } | undefined;
+          if (row) {
+            return row.ts;
+          }
         }
       }
     }
@@ -1564,42 +1801,56 @@ export class GhorbitRepository {
     untilActivity?: boolean;
     remoteUpdatedAt?: string;
   }): void {
+    const normalizedKey = this.normalizeTargetKey(input.targetKey, false);
     const now = new Date().toISOString();
     const untilActivity = input.untilActivity === true;
     const remoteUpdatedAt = untilActivity
-      ? input.remoteUpdatedAt ?? this.lookupTargetRemoteUpdatedAt(input.targetType, input.targetKey)
+      ? input.remoteUpdatedAt ?? this.lookupTargetRemoteUpdatedAt(input.targetType, normalizedKey)
       : null;
 
-    this.db
-      .prepare(
-        `INSERT INTO triage_state (
-          target_type, target_key, snoozed_until, snooze_until_activity,
-          snoozed_remote_updated_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?)
-        ON CONFLICT(target_type, target_key) DO UPDATE SET
-          snoozed_until = excluded.snoozed_until,
-          snooze_until_activity = excluded.snooze_until_activity,
-          snoozed_remote_updated_at = excluded.snoozed_remote_updated_at,
-          updated_at = excluded.updated_at`,
-      )
-      .run(
-        input.targetType,
-        input.targetKey,
-        input.until ?? null,
-        untilActivity ? 1 : 0,
-        remoteUpdatedAt,
-        now,
-      );
+    this.withTransaction(() => {
+      this.db
+        .prepare(
+          "DELETE FROM triage_state WHERE target_type = ? AND target_key = ? COLLATE NOCASE",
+        )
+        .run(input.targetType, normalizedKey);
+      this.db
+        .prepare(
+          `INSERT INTO triage_state (
+            target_type, target_key, snoozed_until, snooze_until_activity,
+            snoozed_remote_updated_at, updated_at
+          ) VALUES (?, ?, ?, ?, ?, ?)
+          ON CONFLICT(target_type, target_key) DO UPDATE SET
+            snoozed_until = excluded.snoozed_until,
+            snooze_until_activity = excluded.snooze_until_activity,
+            snoozed_remote_updated_at = excluded.snoozed_remote_updated_at,
+            updated_at = excluded.updated_at`,
+        )
+        .run(
+          input.targetType,
+          normalizedKey,
+          input.until ?? null,
+          untilActivity ? 1 : 0,
+          remoteUpdatedAt,
+          now,
+        );
+    });
   }
 
   public clearSnooze(targetType: SnoozeTargetType, targetKey: string): void {
-    this.db
-      .prepare("DELETE FROM triage_state WHERE target_type = ? AND target_key = ?")
-      .run(targetType, targetKey);
+    const normalizedKey = this.normalizeTargetKey(targetKey, true);
+    const deleteStmt = this.db.prepare(
+      "DELETE FROM triage_state WHERE target_type = ? AND target_key = ? COLLATE NOCASE",
+    );
+    deleteStmt.run(targetType, targetKey);
+    if (normalizedKey.toLowerCase() !== targetKey.toLowerCase()) {
+      deleteStmt.run(targetType, normalizedKey);
+    }
   }
 
   public recordOrbitDispatch(input: {
     repoName: string;
+    repoOwner?: string | null;
     targetType: string | null;
     targetNumber: number | null;
     action: OrbitDispatchAction;
@@ -1610,15 +1861,17 @@ export class GhorbitRepository {
     orbitUrl: string | null;
   }): OrbitDispatchRecord {
     const createdAt = new Date().toISOString();
+    const repoOwner = input.repoOwner ?? null;
     const result = this.db
       .prepare(
         `INSERT INTO orbit_dispatches (
-          repo_name, target_type, target_number, action, prompt,
+          repo_name, repo_owner, target_type, target_number, action, prompt,
           cloned, status, error, orbit_url, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         input.repoName,
+        repoOwner,
         input.targetType,
         input.targetNumber,
         input.action,
@@ -1633,6 +1886,7 @@ export class GhorbitRepository {
     return {
       id: Number(result.lastInsertRowid),
       repoName: input.repoName,
+      repoOwner,
       targetType: input.targetType,
       targetNumber: input.targetNumber,
       action: input.action,
@@ -1654,6 +1908,7 @@ export class GhorbitRepository {
     return rows.map((row) => ({
       id: row.id,
       repoName: row.repo_name,
+      repoOwner: row.repo_owner,
       targetType: row.target_type,
       targetNumber: row.target_number,
       action: row.action as OrbitDispatchAction,

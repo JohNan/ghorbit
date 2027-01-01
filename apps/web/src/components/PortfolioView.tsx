@@ -23,12 +23,13 @@ import type { ReleaseDrawerTab } from "./ReleaseDrawer";
 interface PortfolioViewProps {
   repos: RepoSummary[];
   groups: RepoGroup[];
+  showOwner?: boolean;
   showMuted: boolean;
   onToggleShowMuted: () => void;
   orbitEnabled: boolean;
   orbitPublicUrl?: string | null;
-  onUpdateSettings: (repo: string, patch: RepoSettingsPatch) => Promise<unknown>;
-  onSyncRepo: (repo: string) => Promise<unknown>;
+  onUpdateSettings: (owner: string, repo: string, patch: RepoSettingsPatch) => Promise<unknown>;
+  onSyncRepo: (owner: string, repo: string) => Promise<unknown>;
   onOpenReleaseDrawer: (repo: RepoSummary, tab: ReleaseDrawerTab) => void;
   onOpenOrbitModal: (target: OrbitDispatchTarget) => void;
 }
@@ -36,6 +37,7 @@ interface PortfolioViewProps {
 export function PortfolioView({
   repos,
   groups,
+  showOwner = false,
   showMuted,
   onToggleShowMuted,
   orbitEnabled,
@@ -50,13 +52,13 @@ export function PortfolioView({
   const sorted = [...repos].sort((a, b) => {
     if (a.pinned !== b.pinned) return a.pinned ? -1 : 1;
     if (a.muted !== b.muted) return a.muted ? 1 : -1;
-    return a.name.localeCompare(b.name);
+    return a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner);
   });
 
-  const handleSync = async (repoName: string) => {
-    setSyncingRepo(repoName);
+  const handleSync = async (repo: RepoSummary) => {
+    setSyncingRepo(repo.fullName);
     try {
-      await onSyncRepo(repoName);
+      await onSyncRepo(repo.owner, repo.name);
     } finally {
       setSyncingRepo(null);
     }
@@ -113,13 +115,14 @@ export function PortfolioView({
                     : "";
                   return (
                     <tr
-                      key={repo.name}
+                      key={repo.fullName}
                       className={`transition hover:bg-[#151e2e] ${repo.muted ? "opacity-60" : ""}`}
                     >
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-2">
                           {repo.pinned && <Pin className="h-3 w-3 text-amber-400" />}
                           <GitHubTitleLink href={repo.url} className="gho-mono font-semibold">
+                            {showOwner && <span className="text-slate-500">{repo.owner}/</span>}
                             {repo.name}
                           </GitHubTitleLink>
                           <VisibilityBadge isPrivate={repo.isPrivate} />
@@ -133,7 +136,9 @@ export function PortfolioView({
                         <GroupEditorPopover
                           repo={repo}
                           groups={groups}
-                          onSave={(groupIds) => onUpdateSettings(repo.name, { groupIds })}
+                          onSave={(groupIds) =>
+                            onUpdateSettings(repo.owner, repo.name, { groupIds })
+                          }
                         />
                       </td>
                       <td className="px-3 py-3 text-center">
@@ -192,7 +197,7 @@ export function PortfolioView({
                           <button
                             type="button"
                             onClick={() =>
-                              void onUpdateSettings(repo.name, { pinned: !repo.pinned })
+                              void onUpdateSettings(repo.owner, repo.name, { pinned: !repo.pinned })
                             }
                             title={repo.pinned ? "Unpin repo" : "Pin repo"}
                             className={`rounded border p-1 transition ${
@@ -205,7 +210,9 @@ export function PortfolioView({
                           </button>
                           <button
                             type="button"
-                            onClick={() => void onUpdateSettings(repo.name, { muted: !repo.muted })}
+                            onClick={() =>
+                              void onUpdateSettings(repo.owner, repo.name, { muted: !repo.muted })
+                            }
                             title={repo.muted ? "Unmute repo" : "Mute repo"}
                             className={`rounded border p-1 transition ${
                               repo.muted
@@ -217,14 +224,14 @@ export function PortfolioView({
                           </button>
                           <button
                             type="button"
-                            disabled={syncingRepo === repo.name}
-                            onClick={() => void handleSync(repo.name)}
+                            disabled={syncingRepo === repo.fullName}
+                            onClick={() => void handleSync(repo)}
                             title="Sync repository"
                             className="rounded border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
                           >
                             <RefreshCw
                               className={`h-3.5 w-3.5 ${
-                                syncingRepo === repo.name ? "animate-spin" : ""
+                                syncingRepo === repo.fullName ? "animate-spin" : ""
                               }`}
                             />
                           </button>
@@ -241,6 +248,7 @@ export function PortfolioView({
                               type="button"
                               onClick={() =>
                                 onOpenOrbitModal({
+                                  repoOwner: repo.owner,
                                   repoName: repo.name,
                                   action: "custom",
                                   localWorkspaceExists: repo.localWorkspaceExists,
@@ -272,7 +280,7 @@ export function PortfolioView({
         ) : (
           sorted.map((repo) => (
               <div
-                key={repo.name}
+                key={repo.fullName}
                 className={`gho-surface space-y-2.5 rounded-xl p-3.5 ${repo.muted ? "opacity-60" : ""}`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -280,6 +288,7 @@ export function PortfolioView({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <CiDot state={repo.defaultBranchCi} />
                       <GitHubTitleLink href={repo.url} className="gho-mono text-xs font-semibold">
+                        {showOwner && <span className="text-slate-500">{repo.owner}/</span>}
                         {repo.name}
                       </GitHubTitleLink>
                       <VisibilityBadge isPrivate={repo.isPrivate} />
@@ -311,7 +320,9 @@ export function PortfolioView({
                 <div className="flex flex-wrap items-center gap-1.5 border-t border-slate-800 pt-2">
                   <button
                     type="button"
-                    onClick={() => void onUpdateSettings(repo.name, { pinned: !repo.pinned })}
+                    onClick={() =>
+                      void onUpdateSettings(repo.owner, repo.name, { pinned: !repo.pinned })
+                    }
                     className={`rounded border px-2 py-1 text-[11px] ${
                       repo.pinned
                         ? "border-amber-500/40 bg-amber-500/15 text-amber-200"
@@ -322,7 +333,9 @@ export function PortfolioView({
                   </button>
                   <button
                     type="button"
-                    onClick={() => void onUpdateSettings(repo.name, { muted: !repo.muted })}
+                    onClick={() =>
+                      void onUpdateSettings(repo.owner, repo.name, { muted: !repo.muted })
+                    }
                     className={`rounded border px-2 py-1 text-[11px] ${
                       repo.muted
                         ? "border-rose-500/40 bg-rose-500/15 text-rose-200"
@@ -343,6 +356,7 @@ export function PortfolioView({
                       type="button"
                       onClick={() =>
                         onOpenOrbitModal({
+                          repoOwner: repo.owner,
                           repoName: repo.name,
                           action: "custom",
                           localWorkspaceExists: repo.localWorkspaceExists,
@@ -355,8 +369,8 @@ export function PortfolioView({
                   )}
                   <button
                     type="button"
-                    disabled={syncingRepo === repo.name}
-                    onClick={() => void handleSync(repo.name)}
+                    disabled={syncingRepo === repo.fullName}
+                    onClick={() => void handleSync(repo)}
                     className="rounded border border-slate-700 px-2 py-1 text-[11px] text-slate-300"
                   >
                     Sync

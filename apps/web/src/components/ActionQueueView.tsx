@@ -64,18 +64,19 @@ interface ActionQueueViewProps {
   openIssues: Issue[];
   dependabotPrs: PullRequest[];
   groups: RepoGroup[];
+  showOwner?: boolean;
   orbitEnabled: boolean;
   orbitPublicUrl?: string | null;
   searchQuery?: string;
-  onMergePr: (repo: string, number: number, method: MergeMethod) => Promise<unknown>;
+  onMergePr: (owner: string, repo: string, number: number, method: MergeMethod) => Promise<unknown>;
   onBulkMergeDependabot: (
-    items: Array<{ repo: string; number: number; method?: MergeMethod }>,
+    items: Array<{ owner: string; repo: string; number: number; method?: MergeMethod }>,
   ) => Promise<BulkMergeResultItem[]>;
-  onUpdateBranch: (repo: string, number: number) => Promise<unknown>;
-  onRerunCi: (repo: string, number: number) => Promise<unknown>;
-  onApprovePr: (repo: string, number: number) => Promise<unknown>;
-  onClosePr: (repo: string, number: number) => Promise<unknown>;
-  onCloseIssue: (repo: string, number: number) => Promise<unknown>;
+  onUpdateBranch: (owner: string, repo: string, number: number) => Promise<unknown>;
+  onRerunCi: (owner: string, repo: string, number: number) => Promise<unknown>;
+  onApprovePr: (owner: string, repo: string, number: number) => Promise<unknown>;
+  onClosePr: (owner: string, repo: string, number: number) => Promise<unknown>;
+  onCloseIssue: (owner: string, repo: string, number: number) => Promise<unknown>;
   onSnooze: (
     targetType: "pr" | "issue" | "release",
     targetKey: string,
@@ -85,6 +86,23 @@ interface ActionQueueViewProps {
   onOpenCommentModal: (target: CommentModalTarget) => void;
   onOpenOrbitModal: (target: OrbitDispatchTarget) => void;
   onOpenReleaseDrawer: (repo: RepoSummary, tab: ReleaseDrawerTab) => void;
+}
+
+function RepoLabel({
+  owner,
+  name,
+  showOwner,
+}: {
+  owner: string;
+  name: string;
+  showOwner: boolean;
+}) {
+  return (
+    <>
+      {showOwner && <span className="text-slate-500">{owner}/</span>}
+      {name}
+    </>
+  );
 }
 
 function getMergeMethodLabel(method: MergeMethod): string {
@@ -105,6 +123,7 @@ export function ActionQueueView({
   openIssues,
   dependabotPrs,
   groups,
+  showOwner = false,
   orbitEnabled,
   orbitPublicUrl,
   searchQuery = "",
@@ -157,40 +176,40 @@ export function ActionQueueView({
     prevHasSearchRef.current = hasSearch;
   }, [hasSearch]);
 
-  const isRepoExpanded = (repoName: string) => expandedDependabotRepos[repoName] ?? hasSearch;
+  const isRepoExpanded = (repoKey: string) => expandedDependabotRepos[repoKey] ?? hasSearch;
   const allDependabotReposExpanded =
     dependabotRepoGroups.length > 0 &&
-    dependabotRepoGroups.every((g) => isRepoExpanded(g.repoName));
+    dependabotRepoGroups.every((g) => isRepoExpanded(g.repoFullName));
 
   const handleToggleAllDependabotRepos = () => {
     const nextOpen = !allDependabotReposExpanded;
     const next: Record<string, boolean> = {};
     for (const g of dependabotRepoGroups) {
-      next[g.repoName] = nextOpen;
+      next[g.repoFullName] = nextOpen;
     }
     setExpandedDependabotRepos(next);
   };
 
-  const handleExpandDependabotRepo = useCallback((repoName: string) => {
-    setExpandedDependabotRepos((prev) => (prev[repoName] ? prev : { ...prev, [repoName]: true }));
+  const handleExpandDependabotRepo = useCallback((repoKey: string) => {
+    setExpandedDependabotRepos((prev) => (prev[repoKey] ? prev : { ...prev, [repoKey]: true }));
   }, []);
 
-  const isIssueRepoExpanded = (repoName: string) => expandedIssueRepos[repoName] ?? hasSearch;
+  const isIssueRepoExpanded = (repoKey: string) => expandedIssueRepos[repoKey] ?? hasSearch;
   const allIssueReposExpanded =
     issueRepoGroups.length > 0 &&
-    issueRepoGroups.every((g) => isIssueRepoExpanded(g.repoName));
+    issueRepoGroups.every((g) => isIssueRepoExpanded(g.repoFullName));
 
   const handleToggleAllIssueRepos = () => {
     const nextOpen = !allIssueReposExpanded;
     const next: Record<string, boolean> = {};
     for (const g of issueRepoGroups) {
-      next[g.repoName] = nextOpen;
+      next[g.repoFullName] = nextOpen;
     }
     setExpandedIssueRepos(next);
   };
 
-  const handleExpandIssueRepo = useCallback((repoName: string) => {
-    setExpandedIssueRepos((prev) => (prev[repoName] ? prev : { ...prev, [repoName]: true }));
+  const handleExpandIssueRepo = useCallback((repoKey: string) => {
+    setExpandedIssueRepos((prev) => (prev[repoKey] ? prev : { ...prev, [repoKey]: true }));
   }, []);
 
   const greenDependabot = dependabotPrs.filter(isDependabotGreen);
@@ -210,7 +229,7 @@ export function ActionQueueView({
   };
 
   const getSelectedMethod = (pr: PullRequest): MergeMethod => {
-    const key = buildPrTargetKey(pr.repoName, pr.number);
+    const key = buildPrTargetKey(pr.repoName, pr.number, pr.repoOwner);
     const chosen = mergeMethods[key];
     if (chosen && pr.repoAllowedMergeMethods.includes(chosen)) {
       return chosen;
@@ -236,6 +255,7 @@ export function ActionQueueView({
     try {
       const results = await onBulkMergeDependabot(
         greenDependabot.map((pr) => ({
+          owner: pr.repoOwner,
           repo: pr.repoName,
           number: pr.number,
           method: getSelectedMethod(pr),
@@ -249,11 +269,12 @@ export function ActionQueueView({
 
   const handleMergeRepoGreen = async (group: DependabotRepoGroup) => {
     if (group.greenPrs.length === 0 || bulkMerging || mergingRepo !== null) return;
-    setMergingRepo(group.repoName);
+    setMergingRepo(group.repoFullName);
     setBulkResults(null);
     try {
       const results = await onBulkMergeDependabot(
         group.greenPrs.map((pr) => ({
+          owner: pr.repoOwner,
           repo: pr.repoName,
           number: pr.number,
           method: getSelectedMethod(pr),
@@ -318,7 +339,7 @@ export function ActionQueueView({
         emptyMessage="No human pull requests are waiting to merge."
       >
         {readyToMerge.map((pr) => {
-          const key = buildPrTargetKey(pr.repoName, pr.number);
+          const key = buildPrTargetKey(pr.repoName, pr.number, pr.repoOwner);
           const method = getSelectedMethod(pr);
           const isBusy = Boolean(busyKeys[key]);
 
@@ -338,7 +359,8 @@ export function ActionQueueView({
                     />
                   )}
                   <span className="gho-mono text-xs font-semibold text-indigo-300">
-                    {pr.repoName}#{pr.number}
+                    <RepoLabel owner={pr.repoOwner} name={pr.repoName} showOwner={showOwner} />#
+                    {pr.number}
                   </span>
                   <VisibilityBadge isPrivate={pr.repoIsPrivate} />
                   <CiBadge state={pr.ciState} compact />
@@ -371,7 +393,7 @@ export function ActionQueueView({
                   {pr.repoAllowedMergeMethods.length > 1 && (
                     <select
                       value={method}
-                      aria-label={`Merge method for ${pr.repoName}#${pr.number}`}
+                      aria-label={`Merge method for ${showOwner ? `${pr.repoOwner}/` : ""}${pr.repoName}#${pr.number}`}
                       onChange={(e) =>
                         setMergeMethods((prev) => ({
                           ...prev,
@@ -390,7 +412,9 @@ export function ActionQueueView({
                   <button
                     type="button"
                     disabled={isBusy}
-                    onClick={() => void withBusy(key, () => onMergePr(pr.repoName, pr.number, method))}
+                    onClick={() =>
+                      void withBusy(key, () => onMergePr(pr.repoOwner, pr.repoName, pr.number, method))
+                    }
                     className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
                   >
                     <GitMerge className="h-3.5 w-3.5" />
@@ -403,6 +427,7 @@ export function ActionQueueView({
                     type="button"
                     onClick={() =>
                       onOpenOrbitModal({
+                        repoOwner: pr.repoOwner,
                         repoName: pr.repoName,
                         action: "review_pr",
                         targetType: "pr",
@@ -446,7 +471,7 @@ export function ActionQueueView({
         emptyMessage="No pull requests need attention right now."
       >
         {prsNeedingAttention.map((pr) => {
-          const key = buildPrTargetKey(pr.repoName, pr.number);
+          const key = buildPrTargetKey(pr.repoName, pr.number, pr.repoOwner);
           const isBusy = Boolean(busyKeys[key]);
           const isFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
 
@@ -461,7 +486,8 @@ export function ActionQueueView({
                     <span className="h-2 w-2 rounded-full bg-indigo-400" title="Updated since last seen" />
                   )}
                   <span className="gho-mono text-xs font-semibold text-indigo-300">
-                    {pr.repoName}#{pr.number}
+                    <RepoLabel owner={pr.repoOwner} name={pr.repoName} showOwner={showOwner} />#
+                    {pr.number}
                   </span>
                   <VisibilityBadge isPrivate={pr.repoIsPrivate} />
                   {pr.isDraft && (
@@ -505,7 +531,9 @@ export function ActionQueueView({
                     tone="amber"
                     icon={<RefreshCw className="h-3.5 w-3.5" />}
                     label="Rerun Failed CI"
-                    onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
+                    onClick={() =>
+                      void withBusy(key, () => onRerunCi(pr.repoOwner, pr.repoName, pr.number))
+                    }
                   />
                 )}
                 {orbitEnabled && pr.mergeable === "CONFLICTING" && (
@@ -515,6 +543,7 @@ export function ActionQueueView({
                     label="Resolve Conflicts"
                     onClick={() =>
                       onOpenOrbitModal({
+                        repoOwner: pr.repoOwner,
                         repoName: pr.repoName,
                         action: "resolve_conflicts",
                         targetType: "pr",
@@ -532,7 +561,9 @@ export function ActionQueueView({
                   disabled={isBusy}
                   icon={<GitBranch className="h-3.5 w-3.5" />}
                   label="Update Branch"
-                  onClick={() => void withBusy(key, () => onUpdateBranch(pr.repoName, pr.number))}
+                  onClick={() =>
+                    void withBusy(key, () => onUpdateBranch(pr.repoOwner, pr.repoName, pr.number))
+                  }
                 />
                 {!pr.isDraft && pr.reviewDecision !== "APPROVED" && (
                   <ActionButton
@@ -540,7 +571,9 @@ export function ActionQueueView({
                     tone="emerald"
                     icon={<Check className="h-3.5 w-3.5" />}
                     label="Approve"
-                    onClick={() => void withBusy(key, () => onApprovePr(pr.repoName, pr.number))}
+                    onClick={() =>
+                      void withBusy(key, () => onApprovePr(pr.repoOwner, pr.repoName, pr.number))
+                    }
                   />
                 )}
                 <ActionButton
@@ -551,6 +584,7 @@ export function ActionQueueView({
                     onOpenCommentModal({
                       mode: "comment",
                       kind: "pr",
+                      repoOwner: pr.repoOwner,
                       repoName: pr.repoName,
                       number: pr.number,
                       title: pr.title,
@@ -562,7 +596,9 @@ export function ActionQueueView({
                   tone="rose"
                   icon={<XCircle className="h-3.5 w-3.5" />}
                   label="Close"
-                  onClick={() => void withBusy(key, () => onClosePr(pr.repoName, pr.number))}
+                  onClick={() =>
+                    void withBusy(key, () => onClosePr(pr.repoOwner, pr.repoName, pr.number))
+                  }
                 />
                 {orbitEnabled && (
                   <ActionButton
@@ -571,6 +607,7 @@ export function ActionQueueView({
                     label="/review"
                     onClick={() =>
                       onOpenOrbitModal({
+                        repoOwner: pr.repoOwner,
                         repoName: pr.repoName,
                         action: "review_pr",
                         targetType: "pr",
@@ -609,8 +646,8 @@ export function ActionQueueView({
         emptyMessage="All repositories are up to date with releases."
       >
         {readyToRelease.map((repo) => {
-          const targetKey = buildReleaseTargetKey(repo.name);
-          const isExpanded = Boolean(expandedCommits[repo.name]);
+          const targetKey = buildReleaseTargetKey(repo.name, repo.owner);
+          const isExpanded = Boolean(expandedCommits[repo.fullName]);
           const releaseUrl = repo.latestRelease ? getSafeLinkUrl(repo.latestRelease.url) : "";
           const primaryActionLabel =
             repo.releaseStatus === "draft_stable" || repo.releaseStatus === "draft_prerelease"
@@ -621,7 +658,7 @@ export function ActionQueueView({
 
           return (
             <div
-              key={repo.name}
+              key={repo.fullName}
               className={`space-y-3 p-4 ${repo.isSnoozed ? "opacity-65" : ""}`}
             >
               <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
@@ -635,7 +672,7 @@ export function ActionQueueView({
                       className="gho-mono text-sm font-semibold"
                       colorClassName="text-indigo-300"
                     >
-                      {repo.name}
+                      <RepoLabel owner={repo.owner} name={repo.name} showOwner={showOwner} />
                     </GitHubTitleLink>
                     <VisibilityBadge isPrivate={repo.isPrivate} />
                     <ReleaseStatusBadge
@@ -688,7 +725,10 @@ export function ActionQueueView({
                     <button
                       type="button"
                       onClick={() =>
-                        setExpandedCommits((prev) => ({ ...prev, [repo.name]: !prev[repo.name] }))
+                        setExpandedCommits((prev) => ({
+                          ...prev,
+                          [repo.fullName]: !prev[repo.fullName],
+                        }))
                       }
                       className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-800/70 px-2 py-1 text-xs text-slate-300 hover:border-slate-600 hover:text-slate-100"
                     >
@@ -799,14 +839,15 @@ export function ActionQueueView({
       >
         {issueRepoGroups.map((group) => (
           <IssueRepoGroupRow
-            key={group.repoName}
+            key={group.repoFullName}
             group={group}
             groups={groups}
-            isExpanded={isIssueRepoExpanded(group.repoName)}
+            showOwner={showOwner}
+            isExpanded={isIssueRepoExpanded(group.repoFullName)}
             onToggle={() =>
               setExpandedIssueRepos((prev) => ({
                 ...prev,
-                [group.repoName]: !(prev[group.repoName] ?? hasSearch),
+                [group.repoFullName]: !(prev[group.repoFullName] ?? hasSearch),
               }))
             }
             onExpandFromSearch={handleExpandIssueRepo}
@@ -816,6 +857,7 @@ export function ActionQueueView({
               setExpandedIssueBodies((prev) => ({ ...prev, [key]: !prev[key] }))
             }
             orbitEnabled={orbitEnabled}
+            orbitPublicUrl={orbitPublicUrl}
             withBusy={withBusy}
             onCloseIssue={onCloseIssue}
             onSnooze={onSnooze}
@@ -882,10 +924,13 @@ export function ActionQueueView({
             <ul className="space-y-1 text-xs">
               {bulkResults.map((res) => (
                 <li
-                  key={`${res.repo}#${res.number}`}
+                  key={`${res.owner ?? ""}/${res.repo}#${res.number}`}
                   className="flex items-center justify-between gap-2"
                 >
                   <span className="gho-mono text-slate-200">
+                    {showOwner && res.owner && (
+                      <span className="text-slate-500">{res.owner}/</span>
+                    )}
                     {res.repo}#{res.number}
                   </span>
                   {res.ok ? (
@@ -901,14 +946,15 @@ export function ActionQueueView({
 
         {dependabotRepoGroups.map((group) => (
           <DependabotRepoGroupRow
-            key={group.repoName}
+            key={group.repoFullName}
             group={group}
             groups={groups}
-            isExpanded={isRepoExpanded(group.repoName)}
+            showOwner={showOwner}
+            isExpanded={isRepoExpanded(group.repoFullName)}
             onToggle={() =>
               setExpandedDependabotRepos((prev) => ({
                 ...prev,
-                [group.repoName]: !(prev[group.repoName] ?? hasSearch),
+                [group.repoFullName]: !(prev[group.repoFullName] ?? hasSearch),
               }))
             }
             onExpandFromSearch={handleExpandDependabotRepo}
@@ -933,7 +979,7 @@ export function ActionQueueView({
 }
 
 function RepoGroupDisclosure({
-  repoName,
+  repoKey,
   isExpanded,
   onToggle,
   onExpandFromSearch,
@@ -941,10 +987,10 @@ function RepoGroupDisclosure({
   headerAction,
   children,
 }: {
-  repoName: string;
+  repoKey: string;
   isExpanded: boolean;
   onToggle: () => void;
-  onExpandFromSearch: (repoName: string) => void;
+  onExpandFromSearch: (repoKey: string) => void;
   headerContent: ReactNode;
   headerAction?: ReactNode;
   children: ReactNode;
@@ -966,11 +1012,11 @@ function RepoGroupDisclosure({
     const el = bodyRef.current;
     if (!el) return;
     const handleBeforeMatch = () => {
-      onExpandFromSearch(repoName);
+      onExpandFromSearch(repoKey);
     };
     el.addEventListener("beforematch", handleBeforeMatch);
     return () => el.removeEventListener("beforematch", handleBeforeMatch);
-  }, [repoName, onExpandFromSearch]);
+  }, [repoKey, onExpandFromSearch]);
 
   return (
     <div>
@@ -1005,6 +1051,7 @@ function RepoGroupDisclosure({
 function IssueRepoGroupRow({
   group,
   groups,
+  showOwner,
   isExpanded,
   onToggle,
   onExpandFromSearch,
@@ -1012,6 +1059,7 @@ function IssueRepoGroupRow({
   expandedIssueBodies,
   onToggleIssueBody,
   orbitEnabled,
+  orbitPublicUrl,
   withBusy,
   onCloseIssue,
   onSnooze,
@@ -1021,15 +1069,17 @@ function IssueRepoGroupRow({
 }: {
   group: IssueRepoGroup;
   groups: RepoGroup[];
+  showOwner: boolean;
   isExpanded: boolean;
   onToggle: () => void;
-  onExpandFromSearch: (repoName: string) => void;
+  onExpandFromSearch: (repoKey: string) => void;
   busyKeys: Record<string, boolean>;
   expandedIssueBodies: Record<string, boolean>;
   onToggleIssueBody: (key: string) => void;
   orbitEnabled: boolean;
+  orbitPublicUrl?: string | null;
   withBusy: (key: string, fn: () => Promise<unknown>) => Promise<void>;
-  onCloseIssue: (repo: string, number: number) => Promise<unknown>;
+  onCloseIssue: (owner: string, repo: string, number: number) => Promise<unknown>;
   onSnooze: (
     targetType: "pr" | "issue" | "release",
     targetKey: string,
@@ -1041,7 +1091,7 @@ function IssueRepoGroupRow({
 }) {
   return (
     <RepoGroupDisclosure
-      repoName={group.repoName}
+      repoKey={group.repoFullName}
       isExpanded={isExpanded}
       onToggle={onToggle}
       onExpandFromSearch={onExpandFromSearch}
@@ -1053,10 +1103,14 @@ function IssueRepoGroupRow({
               title="Updated since last seen"
             />
           )}
-          <span className="gho-mono text-sm font-semibold text-indigo-300">{group.repoName}</span>
+          <span className="gho-mono text-sm font-semibold text-indigo-300">
+            <RepoLabel owner={group.repoOwner} name={group.repoName} showOwner={showOwner} />
+          </span>
           <VisibilityBadge isPrivate={group.repoIsPrivate} />
           <GroupChips groupIds={group.repoGroups} groups={groups} />
-          {orbitEnabled && <OrbitSessionBadge session={group.orbitSession} />}
+          {orbitEnabled && (
+            <OrbitSessionBadge session={group.orbitSession} orbitPublicUrl={orbitPublicUrl} />
+          )}
           <span className="gho-mono rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
             {group.issues.length} issue{group.issues.length === 1 ? "" : "s"}
           </span>
@@ -1072,7 +1126,7 @@ function IssueRepoGroupRow({
       }
     >
       {group.issues.map((issue) => {
-        const key = buildIssueTargetKey(issue.repoName, issue.number);
+        const key = buildIssueTargetKey(issue.repoName, issue.number, issue.repoOwner);
         const isBusy = Boolean(busyKeys[key]);
         const isBodyExpanded = Boolean(expandedIssueBodies[key]);
 
@@ -1144,6 +1198,7 @@ function IssueRepoGroupRow({
                     onOpenCommentModal({
                       mode: "comment",
                       kind: "issue",
+                      repoOwner: issue.repoOwner,
                       repoName: issue.repoName,
                       number: issue.number,
                       title: issue.title,
@@ -1157,6 +1212,7 @@ function IssueRepoGroupRow({
                   onClick={() =>
                     onOpenCommentModal({
                       mode: "labels",
+                      repoOwner: issue.repoOwner,
                       repoName: issue.repoName,
                       number: issue.number,
                       title: issue.title,
@@ -1170,7 +1226,9 @@ function IssueRepoGroupRow({
                   icon={<CheckCircle2 className="h-3.5 w-3.5" />}
                   label="Close"
                   onClick={() =>
-                    void withBusy(key, () => onCloseIssue(issue.repoName, issue.number))
+                    void withBusy(key, () =>
+                      onCloseIssue(issue.repoOwner, issue.repoName, issue.number),
+                    )
                   }
                 />
                 {orbitEnabled && (
@@ -1180,6 +1238,7 @@ function IssueRepoGroupRow({
                     label="Fix"
                     onClick={() =>
                       onOpenOrbitModal({
+                        repoOwner: issue.repoOwner,
                         repoName: issue.repoName,
                         action: "fix_issue",
                         targetType: "issue",
@@ -1217,6 +1276,7 @@ function IssueRepoGroupRow({
 function DependabotRepoGroupRow({
   group,
   groups,
+  showOwner,
   isExpanded,
   onToggle,
   onExpandFromSearch,
@@ -1236,9 +1296,10 @@ function DependabotRepoGroupRow({
 }: {
   group: DependabotRepoGroup;
   groups: RepoGroup[];
+  showOwner: boolean;
   isExpanded: boolean;
   onToggle: () => void;
-  onExpandFromSearch: (repoName: string) => void;
+  onExpandFromSearch: (repoKey: string) => void;
   onMergeRepoGreen: () => void;
   bulkMerging: boolean;
   mergingRepo: string | null;
@@ -1246,9 +1307,9 @@ function DependabotRepoGroupRow({
   orbitEnabled: boolean;
   getSelectedMethod: (pr: PullRequest) => MergeMethod;
   withBusy: (key: string, fn: () => Promise<unknown>) => Promise<void>;
-  onMergePr: (repo: string, number: number, method: MergeMethod) => Promise<unknown>;
-  onRerunCi: (repo: string, number: number) => Promise<unknown>;
-  onClosePr: (repo: string, number: number) => Promise<unknown>;
+  onMergePr: (owner: string, repo: string, number: number, method: MergeMethod) => Promise<unknown>;
+  onRerunCi: (owner: string, repo: string, number: number) => Promise<unknown>;
+  onClosePr: (owner: string, repo: string, number: number) => Promise<unknown>;
   onSnooze: (
     targetType: "pr" | "issue" | "release",
     targetKey: string,
@@ -1259,7 +1320,7 @@ function DependabotRepoGroupRow({
 }) {
   return (
     <RepoGroupDisclosure
-      repoName={group.repoName}
+      repoKey={group.repoFullName}
       isExpanded={isExpanded}
       onToggle={onToggle}
       onExpandFromSearch={onExpandFromSearch}
@@ -1271,7 +1332,9 @@ function DependabotRepoGroupRow({
               title="Updated since last seen"
             />
           )}
-          <span className="gho-mono text-sm font-semibold text-indigo-300">{group.repoName}</span>
+          <span className="gho-mono text-sm font-semibold text-indigo-300">
+            <RepoLabel owner={group.repoOwner} name={group.repoName} showOwner={showOwner} />
+          </span>
           <VisibilityBadge isPrivate={group.repoIsPrivate} />
           <GroupChips groupIds={group.repoGroups} groups={groups} />
           <span className="gho-mono rounded-full border border-slate-700 bg-slate-800/80 px-2 py-0.5 text-[11px] font-medium text-slate-300">
@@ -1309,7 +1372,7 @@ function DependabotRepoGroupRow({
           >
             <GitMerge className="h-3.5 w-3.5" />
             <span>
-              {mergingRepo === group.repoName
+              {mergingRepo === group.repoFullName
                 ? `Merging ${group.greenPrs.length}...`
                 : `Merge Green (${group.greenPrs.length})`}
             </span>
@@ -1318,7 +1381,7 @@ function DependabotRepoGroupRow({
       }
     >
       {group.prs.map((pr) => {
-        const key = buildPrTargetKey(pr.repoName, pr.number);
+        const key = buildPrTargetKey(pr.repoName, pr.number, pr.repoOwner);
         const method = getSelectedMethod(pr);
         const isBusy = Boolean(busyKeys[key]);
         const isGreen = isDependabotGreen(pr);
@@ -1374,7 +1437,9 @@ function DependabotRepoGroupRow({
                 tone={isGreen ? "emerald" : "default"}
                 icon={<GitMerge className="h-3.5 w-3.5" />}
                 label={isBusy ? "Merging..." : "Merge"}
-                onClick={() => void withBusy(key, () => onMergePr(pr.repoName, pr.number, method))}
+                onClick={() =>
+                  void withBusy(key, () => onMergePr(pr.repoOwner, pr.repoName, pr.number, method))
+                }
               />
               {isFailing && (
                 <ActionButton
@@ -1382,7 +1447,9 @@ function DependabotRepoGroupRow({
                   tone="amber"
                   icon={<RefreshCw className="h-3.5 w-3.5" />}
                   label="Rerun CI"
-                  onClick={() => void withBusy(key, () => onRerunCi(pr.repoName, pr.number))}
+                  onClick={() =>
+                    void withBusy(key, () => onRerunCi(pr.repoOwner, pr.repoName, pr.number))
+                  }
                 />
               )}
               {orbitEnabled && pr.mergeable === "CONFLICTING" && (
@@ -1392,6 +1459,7 @@ function DependabotRepoGroupRow({
                   label="Resolve Conflicts"
                   onClick={() =>
                     onOpenOrbitModal({
+                      repoOwner: pr.repoOwner,
                       repoName: pr.repoName,
                       action: "resolve_conflicts",
                       targetType: "pr",
@@ -1412,6 +1480,7 @@ function DependabotRepoGroupRow({
                   label="/dependabot"
                   onClick={() =>
                     onOpenOrbitModal({
+                      repoOwner: pr.repoOwner,
                       repoName: pr.repoName,
                       action: "dependabot_pr",
                       targetType: "pr",
@@ -1430,7 +1499,9 @@ function DependabotRepoGroupRow({
                 tone="rose"
                 icon={<XCircle className="h-3.5 w-3.5" />}
                 label="Close"
-                onClick={() => void withBusy(key, () => onClosePr(pr.repoName, pr.number))}
+                onClick={() =>
+                  void withBusy(key, () => onClosePr(pr.repoOwner, pr.repoName, pr.number))
+                }
               />
               <SnoozePopover
                 isSnoozed={pr.isSnoozed}

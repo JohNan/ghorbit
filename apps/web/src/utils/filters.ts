@@ -1,20 +1,22 @@
-import type {
-  CiState,
-  Issue,
-  OrbitDispatchAction,
-  OrbitSession,
-  PullRequest,
-  ReleaseRecord,
-  ReleaseStatusType,
-  RepoSummary,
-  ReviewDecision,
-  Visibility,
+import {
+  type CiState,
+  type Issue,
+  type OrbitDispatchAction,
+  type OrbitSession,
+  type PullRequest,
+  type ReleaseRecord,
+  type ReleaseStatusType,
+  type RepoSummary,
+  type ReviewDecision,
+  type Visibility,
+  buildRepoFullName,
 } from "@ghorbit/shared";
 import { sanitizeMarkdownUrl } from "./safeUrl";
 
 export type VisibilityFilter = "all" | Visibility;
 
 export interface DashboardFilters {
+  owner?: string | null;
   groupId: string | null;
   visibility: VisibilityFilter;
   search: string;
@@ -143,6 +145,11 @@ export function isDependabotGreen(pr: PullRequest): boolean {
   );
 }
 
+function matchesOwner(repoOwner: string, filterOwner?: string | null): boolean {
+  if (!filterOwner) return true;
+  return repoOwner.toLowerCase() === filterOwner.toLowerCase();
+}
+
 function matchesVisibility(isPrivate: boolean, visibility: VisibilityFilter): boolean {
   if (visibility === "all") return true;
   if (visibility === "private") return isPrivate;
@@ -166,10 +173,13 @@ export function filterPullRequests(
   const query = normalizeQuery(filters.search);
   return items.filter((pr) => {
     if (!filters.showSnoozed && pr.isSnoozed) return false;
+    if (!matchesOwner(pr.repoOwner, filters.owner)) return false;
     if (!matchesVisibility(pr.repoIsPrivate, filters.visibility)) return false;
     if (!matchesGroup(pr.repoGroups, filters.groupId)) return false;
     if (query.length === 0) return true;
     const haystack = [
+      pr.repoOwner,
+      `${pr.repoOwner}/${pr.repoName}`,
       pr.repoName,
       `#${pr.number}`,
       pr.title,
@@ -190,10 +200,13 @@ export function filterIssues(
   const query = normalizeQuery(filters.search);
   return items.filter((issue) => {
     if (!filters.showSnoozed && issue.isSnoozed) return false;
+    if (!matchesOwner(issue.repoOwner, filters.owner)) return false;
     if (!matchesVisibility(issue.repoIsPrivate, filters.visibility)) return false;
     if (!matchesGroup(issue.repoGroups, filters.groupId)) return false;
     if (query.length === 0) return true;
     const haystack = [
+      issue.repoOwner,
+      `${issue.repoOwner}/${issue.repoName}`,
       issue.repoName,
       `#${issue.number}`,
       issue.title,
@@ -219,6 +232,7 @@ export function filterRepos(
   return items.filter((repo) => {
     if (!filters.showMuted && repo.muted) return false;
     if (filters.requireReleaseAction && !filters.showSnoozed && repo.isSnoozed) return false;
+    if (!matchesOwner(repo.owner, filters.owner)) return false;
     if (!matchesVisibility(repo.isPrivate, filters.visibility)) return false;
     if (!matchesGroup(repo.groups, filters.groupId)) return false;
     if (query.length === 0) return true;
@@ -417,6 +431,7 @@ export function countGreenDependabot(prs: readonly PullRequest[]): number {
 export interface DependabotRepoGroup {
   repoName: string;
   repoOwner: string;
+  repoFullName: string;
   repoIsPrivate: boolean;
   repoGroups: string[];
   prs: PullRequest[];
@@ -436,16 +451,17 @@ function parseTimestampOrZero(iso: string): number {
 export function groupDependabotByRepo(prs: readonly PullRequest[]): DependabotRepoGroup[] {
   const byRepo = new Map<string, PullRequest[]>();
   for (const pr of prs) {
-    const bucket = byRepo.get(pr.repoName);
+    const key = `${pr.repoOwner.toLowerCase()}/${pr.repoName.toLowerCase()}`;
+    const bucket = byRepo.get(key);
     if (bucket) {
       bucket.push(pr);
     } else {
-      byRepo.set(pr.repoName, [pr]);
+      byRepo.set(key, [pr]);
     }
   }
 
   const groups: DependabotRepoGroup[] = [];
-  for (const [repoName, repoPrs] of byRepo) {
+  for (const repoPrs of byRepo.values()) {
     const sortedPrs = [...repoPrs].sort((a, b) => {
       const greenDiff = (isDependabotGreen(b) ? 1 : 0) - (isDependabotGreen(a) ? 1 : 0);
       if (greenDiff !== 0) return greenDiff;
@@ -476,8 +492,9 @@ export function groupDependabotByRepo(prs: readonly PullRequest[]): DependabotRe
     }
 
     groups.push({
-      repoName,
+      repoName: first.repoName,
       repoOwner: first.repoOwner,
+      repoFullName: buildRepoFullName(first.repoOwner, first.repoName),
       repoIsPrivate: first.repoIsPrivate,
       repoGroups: first.repoGroups,
       prs: sortedPrs,
@@ -496,13 +513,14 @@ export function groupDependabotByRepo(prs: readonly PullRequest[]): DependabotRe
     const timeDiff =
       parseTimestampOrZero(b.latestUpdatedAt) - parseTimestampOrZero(a.latestUpdatedAt);
     if (timeDiff !== 0) return timeDiff;
-    return a.repoName.localeCompare(b.repoName);
+    return a.repoFullName.localeCompare(b.repoFullName);
   });
 }
 
 export interface IssueRepoGroup {
   repoName: string;
   repoOwner: string;
+  repoFullName: string;
   repoIsPrivate: boolean;
   repoGroups: string[];
   orbitSession: OrbitSession | null;
@@ -515,16 +533,17 @@ export interface IssueRepoGroup {
 export function groupIssuesByRepo(issues: readonly Issue[]): IssueRepoGroup[] {
   const byRepo = new Map<string, Issue[]>();
   for (const issue of issues) {
-    const bucket = byRepo.get(issue.repoName);
+    const key = `${issue.repoOwner.toLowerCase()}/${issue.repoName.toLowerCase()}`;
+    const bucket = byRepo.get(key);
     if (bucket) {
       bucket.push(issue);
     } else {
-      byRepo.set(issue.repoName, [issue]);
+      byRepo.set(key, [issue]);
     }
   }
 
   const groups: IssueRepoGroup[] = [];
-  for (const [repoName, repoIssues] of byRepo) {
+  for (const repoIssues of byRepo.values()) {
     const sortedIssues = [...repoIssues].sort((a, b) => {
       const timeDiff = parseTimestampOrZero(b.updatedAt) - parseTimestampOrZero(a.updatedAt);
       if (timeDiff !== 0) return timeDiff;
@@ -546,8 +565,9 @@ export function groupIssuesByRepo(issues: readonly Issue[]): IssueRepoGroup[] {
     }
 
     groups.push({
-      repoName,
+      repoName: first.repoName,
       repoOwner: first.repoOwner,
+      repoFullName: buildRepoFullName(first.repoOwner, first.repoName),
       repoIsPrivate: first.repoIsPrivate,
       repoGroups: first.repoGroups,
       orbitSession: first.orbitSession,
@@ -562,7 +582,7 @@ export function groupIssuesByRepo(issues: readonly Issue[]): IssueRepoGroup[] {
     const timeDiff =
       parseTimestampOrZero(b.latestUpdatedAt) - parseTimestampOrZero(a.latestUpdatedAt);
     if (timeDiff !== 0) return timeDiff;
-    return a.repoName.localeCompare(b.repoName);
+    return a.repoFullName.localeCompare(b.repoFullName);
   });
 }
 
@@ -632,7 +652,7 @@ export function filterAndSortRepoReleases(
   return [...filtered].sort((a, b) => {
     switch (opts.sortBy) {
       case "name":
-        return a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner);
       case "status": {
         const rankDiff =
           RELEASE_STATUS_RANK[a.releaseStatus] - RELEASE_STATUS_RANK[b.releaseStatus];
@@ -640,19 +660,19 @@ export function filterAndSortRepoReleases(
         const aTs = getReleaseTimestamp(getLatestPublishedRelease(a));
         const bTs = getReleaseTimestamp(getLatestPublishedRelease(b));
         if (aTs !== bTs) return bTs - aTs;
-        return a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner);
       }
       case "unreleased": {
         const countDiff = b.unreleasedCommitCount - a.unreleasedCommitCount;
         if (countDiff !== 0) return countDiff;
-        return a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner);
       }
       case "published":
       default: {
         const aTs = getReleaseTimestamp(getLatestPublishedRelease(a));
         const bTs = getReleaseTimestamp(getLatestPublishedRelease(b));
         if (aTs !== bTs) return bTs - aTs;
-        return a.name.localeCompare(b.name);
+        return a.name.localeCompare(b.name) || a.owner.localeCompare(b.owner);
       }
     }
   });
@@ -667,6 +687,7 @@ export function formatNumberCompact(value: number): string {
 
 export function hasActiveFilters(filters: DashboardFilters): boolean {
   return (
+    Boolean(filters.owner) ||
     filters.groupId !== null ||
     filters.visibility !== "all" ||
     filters.search.trim().length > 0 ||

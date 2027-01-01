@@ -106,9 +106,14 @@ async function requestJson<T>(path: string, init: RequestInit = {}): Promise<T> 
 export interface ReposListResponse {
   repos: RepoSummary[];
   groups: RepoGroup[];
+  owners?: string[];
   orbitEnabled: boolean;
   orbitConnected: boolean;
   orbitPublicUrl: string | null;
+}
+
+function repoPath(owner: string, repo: string): string {
+  return `/api/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
 }
 
 export interface OrbitDispatchResponse {
@@ -129,12 +134,14 @@ export const apiClient = {
   },
 
   getQueue(params?: {
+    owner?: string | null;
     groupId?: string | null;
     visibility?: string;
     search?: string;
     includeSnoozed?: boolean;
   }): Promise<ActionQueueResponse> {
     const query = new URLSearchParams();
+    if (params?.owner) query.set("owner", params.owner);
     if (params?.groupId) query.set("groupId", params.groupId);
     if (params?.visibility && params.visibility !== "all") query.set("visibility", params.visibility);
     if (params?.search) query.set("search", params.search);
@@ -146,12 +153,14 @@ export const apiClient = {
   },
 
   getRepos(params?: {
+    owner?: string | null;
     groupId?: string | null;
     visibility?: string;
     search?: string;
     includeMuted?: boolean;
   }): Promise<ReposListResponse> {
     const query = new URLSearchParams();
+    if (params?.owner) query.set("owner", params.owner);
     if (params?.groupId) query.set("groupId", params.groupId);
     if (params?.visibility && params.visibility !== "all") query.set("visibility", params.visibility);
     if (params?.search) query.set("search", params.search);
@@ -162,27 +171,28 @@ export const apiClient = {
     return requestJson<ReposListResponse>(qs ? `/api/repos?${qs}` : "/api/repos");
   },
 
-  getRepoDetail(repo: string): Promise<RepoDetailResponse> {
-    return requestJson<RepoDetailResponse>(`/api/repos/${encodeURIComponent(repo)}`);
+  getRepoDetail(owner: string, repo: string): Promise<RepoDetailResponse> {
+    return requestJson<RepoDetailResponse>(repoPath(owner, repo));
   },
 
-  updateRepoSettings(repo: string, patch: RepoSettingsPatch): Promise<{ repo: RepoSummary }> {
-    return requestJson<{ repo: RepoSummary }>(
-      `/api/repos/${encodeURIComponent(repo)}/settings`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      },
-    );
+  updateRepoSettings(
+    owner: string,
+    repo: string,
+    patch: RepoSettingsPatch,
+  ): Promise<{ repo: RepoSummary }> {
+    return requestJson<{ repo: RepoSummary }>(`${repoPath(owner, repo)}/settings`, {
+      method: "PATCH",
+      body: JSON.stringify(patch),
+    });
   },
 
   syncAll(): Promise<{ ok: true; sync: SyncStatus }> {
     return requestJson<{ ok: true; sync: SyncStatus }>("/api/sync", { method: "POST" });
   },
 
-  syncRepo(repo: string): Promise<{ ok: true; sync: SyncStatus }> {
+  syncRepo(owner: string, repo: string): Promise<{ ok: true; sync: SyncStatus }> {
     return requestJson<{ ok: true; sync: SyncStatus }>(
-      `/api/sync/${encodeURIComponent(repo)}`,
+      `/api/sync/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`,
       { method: "POST" },
     );
   },
@@ -217,40 +227,40 @@ export const apiClient = {
     });
   },
 
-  mergePr(repo: string, number: number, method: MergeMethod): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/merge`, {
+  mergePr(owner: string, repo: string, number: number, method: MergeMethod): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/merge`, {
       method: "POST",
       body: JSON.stringify({ method }),
     });
   },
 
-  updatePrBranch(repo: string, number: number): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/update-branch`, {
+  updatePrBranch(owner: string, repo: string, number: number): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/update-branch`, {
       method: "POST",
     });
   },
 
-  rerunPrCi(repo: string, number: number): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/rerun-ci`, {
+  rerunPrCi(owner: string, repo: string, number: number): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/rerun-ci`, {
       method: "POST",
     });
   },
 
-  closePr(repo: string, number: number): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/close`, {
+  closePr(owner: string, repo: string, number: number): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/close`, {
       method: "POST",
     });
   },
 
-  commentPr(repo: string, number: number, body: string): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/comment`, {
+  commentPr(owner: string, repo: string, number: number, body: string): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/comment`, {
       method: "POST",
       body: JSON.stringify({ body }),
     });
   },
 
-  approvePr(repo: string, number: number, body?: string): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/prs/${number}/approve`, {
+  approvePr(owner: string, repo: string, number: number, body?: string): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/prs/${number}/approve`, {
       method: "POST",
       body: JSON.stringify(body ? { body } : {}),
     });
@@ -265,60 +275,59 @@ export const apiClient = {
     });
   },
 
-  closeIssue(repo: string, number: number): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/issues/${number}/close`, {
+  closeIssue(owner: string, repo: string, number: number): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/issues/${number}/close`, {
       method: "POST",
     });
   },
 
-  reopenIssue(repo: string, number: number): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/issues/${number}/reopen`, {
+  reopenIssue(owner: string, repo: string, number: number): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/issues/${number}/reopen`, {
       method: "POST",
     });
   },
 
-  commentIssue(repo: string, number: number, body: string): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/issues/${number}/comment`, {
+  commentIssue(owner: string, repo: string, number: number, body: string): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/issues/${number}/comment`, {
       method: "POST",
       body: JSON.stringify({ body }),
     });
   },
 
-  setIssueLabels(repo: string, number: number, labels: string[]): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/issues/${number}/labels`, {
+  setIssueLabels(owner: string, repo: string, number: number, labels: string[]): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/issues/${number}/labels`, {
       method: "PUT",
       body: JSON.stringify({ labels }),
     });
   },
 
   updateRelease(
+    owner: string,
     repo: string,
     releaseId: number,
     body: PublishReleaseRequest,
   ): Promise<unknown> {
-    return requestJson(
-      `/api/repos/${encodeURIComponent(repo)}/releases/${releaseId}`,
-      {
-        method: "PATCH",
-        body: JSON.stringify(body),
-      },
-    );
+    return requestJson(`${repoPath(owner, repo)}/releases/${releaseId}`, {
+      method: "PATCH",
+      body: JSON.stringify(body),
+    });
   },
 
-  createRelease(repo: string, body: CreateReleaseRequest): Promise<unknown> {
-    return requestJson(`/api/repos/${encodeURIComponent(repo)}/releases`, {
+  createRelease(owner: string, repo: string, body: CreateReleaseRequest): Promise<unknown> {
+    return requestJson(`${repoPath(owner, repo)}/releases`, {
       method: "POST",
       body: JSON.stringify(body),
     });
   },
 
   dispatchWorkflow(
+    owner: string,
     repo: string,
     fileName: string,
     body: DispatchWorkflowRequest,
   ): Promise<unknown> {
     return requestJson(
-      `/api/repos/${encodeURIComponent(repo)}/workflows/${encodeURIComponent(fileName)}/dispatch`,
+      `${repoPath(owner, repo)}/workflows/${encodeURIComponent(fileName)}/dispatch`,
       {
         method: "POST",
         body: JSON.stringify(body),
@@ -327,11 +336,12 @@ export const apiClient = {
   },
 
   getWorkflowRuns(
+    owner: string,
     repo: string,
     fileName: string,
   ): Promise<{ runs: WorkflowRunSummary[] }> {
     return requestJson<{ runs: WorkflowRunSummary[] }>(
-      `/api/repos/${encodeURIComponent(repo)}/workflows/${encodeURIComponent(fileName)}/runs`,
+      `${repoPath(owner, repo)}/workflows/${encodeURIComponent(fileName)}/runs`,
     );
   },
 

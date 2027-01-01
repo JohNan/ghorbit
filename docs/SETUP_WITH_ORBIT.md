@@ -37,12 +37,22 @@ Create a GitHub **Fine-grained personal access token** scoped to the target owne
 
 Explicitly **do NOT grant**: `Administration`, `Secrets`, `Variables`, `Webhooks`, `Deployments`, or any Organization-level permissions.
 
+::: tip Multi-Organization PATs
+Each fine-grained PAT is bound to a single **Resource Owner** (one user account or one organization). To sync multiple organizations:
+- **Fine-grained (recommended)**: Create one PAT per org with the repository permissions above and set `GH_ORG_TOKENS=your-org=github_pat_...,acme-org=github_pat_...`. Each listed org is synced automatically using its own token.
+- **Classic PAT**: Set `GH_ORGS=your-org,acme-org` alongside `GH_TOKEN` if a single token already covers those orgs.
+
+Organizations may enforce a maximum PAT lifetime cap (e.g., ≤366 days) and require admin approval before fine-grained tokens take effect.
+:::
+
 ## 4. `.env` Reference Table
 
 | Variable | Required | Default | Semantics | Notes |
 | -------- | -------- | ------- | --------- | ----- |
-| `GH_TOKEN` | Yes | *(empty)* | GitHub fine-grained PAT | Store only in `.env` (`chmod 600 .env`) |
-| `GH_OWNER` | No | *(auto)* | Target GitHub user/org login | Auto-detected from `GH_TOKEN` if unset |
+| `GH_TOKEN` | Yes (or `GH_ORG_TOKENS`) | *(empty)* | Primary GitHub PAT (fine-grained recommended) | Store only in `.env` (`chmod 600 .env`) |
+| `GH_OWNER` | No | *(auto)* | Primary GitHub user/org login | Auto-detected from `GH_TOKEN` if unset; queries `repositoryOwner(login:)` |
+| `GH_ORGS` | No | *(empty)* | Comma-separated additional org logins | Uses `GH_TOKEN` (for shared/classic PATs), e.g., `your-org,acme-org` |
+| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` PAT map | Automatically adds listed orgs to sync; falls back to `GH_TOKEN` |
 | `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` | Container always listens on `3000` |
 | `GHORBIT_DATA_DIR` | No | `./data` | Host directory bound to `/data` | Must be writable by UID/GID `1000:1000` |
 | `WORKSPACE_DIR` | No | `~/projects` | Host directory bound to `/workspace` | Match [Orbit](https://johnan.github.io/orbit/)'s workspace root for clone parity |

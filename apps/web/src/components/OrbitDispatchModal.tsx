@@ -9,6 +9,7 @@ import {
 } from "../utils/filters";
 
 export interface OrbitDispatchTarget {
+  repoOwner: string;
   repoName: string;
   action: OrbitDispatchAction;
   targetType?: "pr" | "issue" | "release";
@@ -103,6 +104,7 @@ export function OrbitDispatchModal({
     setError(null);
     try {
       const response = await onDispatch({
+        owner: target.repoOwner,
         repo: target.repoName,
         action,
         targetType: target.targetType,
@@ -145,7 +147,7 @@ export function OrbitDispatchModal({
               <span>Dispatch to Orbit</span>
             </div>
             <p className="mt-0.5 truncate text-xs text-slate-400">
-              {target.repoName}
+              {target.repoOwner}/{target.repoName}
               {target.targetNumber ? ` #${target.targetNumber}` : ""}
               {target.targetTitle ? ` — ${target.targetTitle}` : ""}
             </p>

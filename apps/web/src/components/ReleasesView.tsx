@@ -27,9 +27,10 @@ import { SafeMarkdown } from "./SafeMarkdown";
 interface ReleasesViewProps {
   repos: RepoSummary[];
   groups: RepoGroup[];
+  showOwner?: boolean;
   showMuted: boolean;
   onToggleShowMuted: () => void;
-  onSyncRepo: (repo: string) => Promise<unknown>;
+  onSyncRepo: (owner: string, repo: string) => Promise<unknown>;
   onOpenReleaseDrawer: (repo: RepoSummary, tab: ReleaseDrawerTab) => void;
 }
 
@@ -75,6 +76,7 @@ function getReleaseNotesHeading(repo: RepoSummary): {
 export function ReleasesView({
   repos,
   groups,
+  showOwner = false,
   showMuted,
   onToggleShowMuted,
   onSyncRepo,
@@ -115,17 +117,17 @@ export function ReleasesView({
     [repos, statusFilter, sortBy],
   );
 
-  const togglePanel = (repoName: string, panel: ExpandedPanelKind) => {
+  const togglePanel = (repoKey: string, panel: ExpandedPanelKind) => {
     setExpandedPanel((prev) => ({
       ...prev,
-      [repoName]: prev[repoName] === panel ? undefined : panel,
+      [repoKey]: prev[repoKey] === panel ? undefined : panel,
     }));
   };
 
-  const handleSync = async (repoName: string) => {
-    setSyncingRepo(repoName);
+  const handleSync = async (repo: RepoSummary) => {
+    setSyncingRepo(repo.fullName);
     try {
-      await onSyncRepo(repoName);
+      await onSyncRepo(repo.owner, repo.name);
     } finally {
       setSyncingRepo(null);
     }
@@ -240,11 +242,12 @@ export function ReleasesView({
                   const publishedIso = notesRelease
                     ? (notesRelease.publishedAt ?? notesRelease.createdAt)
                     : null;
-                  const activePanel = expandedPanel[repo.name];
+                  const activePanel = expandedPanel[repo.fullName];
                   const hasNotes = Boolean(notesRelease?.body.trim());
+                  const repoLabelText = showOwner ? repo.fullName : repo.name;
 
                   return (
-                    <Fragment key={repo.name}>
+                    <Fragment key={repo.fullName}>
                       <tr
                         className={`transition hover:bg-[#151e2e] ${repo.muted ? "opacity-60" : ""}`}
                       >
@@ -254,6 +257,7 @@ export function ReleasesView({
                               <Pin className="h-3 w-3 shrink-0 text-amber-400" aria-label="Pinned" />
                             )}
                             <GitHubTitleLink href={repo.url} className="gho-mono font-semibold">
+                              {showOwner && <span className="text-slate-500">{repo.owner}/</span>}
                               {repo.name}
                             </GitHubTitleLink>
                             <VisibilityBadge isPrivate={repo.isPrivate} />
@@ -301,7 +305,7 @@ export function ReleasesView({
                               <button
                                 type="button"
                                 aria-expanded={activePanel === "notes"}
-                                onClick={() => togglePanel(repo.name, "notes")}
+                                onClick={() => togglePanel(repo.fullName, "notes")}
                                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
                                   activePanel === "notes"
                                     ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
@@ -317,7 +321,7 @@ export function ReleasesView({
                               <button
                                 type="button"
                                 aria-expanded={activePanel === "commits"}
-                                onClick={() => togglePanel(repo.name, "commits")}
+                                onClick={() => togglePanel(repo.fullName, "commits")}
                                 className={`inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs transition ${
                                   activePanel === "commits"
                                     ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
@@ -355,15 +359,15 @@ export function ReleasesView({
 
                             <button
                               type="button"
-                              disabled={syncingRepo === repo.name}
-                              onClick={() => void handleSync(repo.name)}
-                              title={`Sync ${repo.name}`}
-                              aria-label={`Sync ${repo.name}`}
+                              disabled={syncingRepo === repo.fullName}
+                              onClick={() => void handleSync(repo)}
+                              title={`Sync ${repoLabelText}`}
+                              aria-label={`Sync ${repoLabelText}`}
                               className="rounded border border-slate-700 p-1 text-slate-400 hover:bg-slate-800 hover:text-slate-100 disabled:opacity-50"
                             >
                               <RefreshCw
                                 className={`h-3.5 w-3.5 ${
-                                  syncingRepo === repo.name ? "animate-spin" : ""
+                                  syncingRepo === repo.fullName ? "animate-spin" : ""
                                 }`}
                               />
                             </button>
@@ -407,12 +411,13 @@ export function ReleasesView({
             const publishedIso = notesRelease
               ? (notesRelease.publishedAt ?? notesRelease.createdAt)
               : null;
-            const activePanel = expandedPanel[repo.name];
+            const activePanel = expandedPanel[repo.fullName];
             const hasNotes = Boolean(notesRelease?.body.trim());
+            const repoLabelText = showOwner ? repo.fullName : repo.name;
 
             return (
               <div
-                key={repo.name}
+                key={repo.fullName}
                 className={`gho-surface space-y-2.5 rounded-xl p-3.5 ${repo.muted ? "opacity-60" : ""}`}
               >
                 <div className="flex items-start justify-between gap-2">
@@ -422,6 +427,7 @@ export function ReleasesView({
                         <Pin className="h-3 w-3 shrink-0 text-amber-400" aria-label="Pinned" />
                       )}
                       <GitHubTitleLink href={repo.url} className="gho-mono text-xs font-semibold">
+                        {showOwner && <span className="text-slate-500">{repo.owner}/</span>}
                         {repo.name}
                       </GitHubTitleLink>
                       <VisibilityBadge isPrivate={repo.isPrivate} />
@@ -463,7 +469,7 @@ export function ReleasesView({
                     <button
                       type="button"
                       aria-expanded={activePanel === "notes"}
-                      onClick={() => togglePanel(repo.name, "notes")}
+                      onClick={() => togglePanel(repo.fullName, "notes")}
                       className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${
                         activePanel === "notes"
                           ? "border-indigo-500/50 bg-indigo-500/15 text-indigo-200"
@@ -479,7 +485,7 @@ export function ReleasesView({
                     <button
                       type="button"
                       aria-expanded={activePanel === "commits"}
-                      onClick={() => togglePanel(repo.name, "commits")}
+                      onClick={() => togglePanel(repo.fullName, "commits")}
                       className={`inline-flex items-center gap-1 rounded border px-2 py-1 text-[11px] ${
                         activePanel === "commits"
                           ? "border-sky-500/50 bg-sky-500/15 text-sky-200"
@@ -517,15 +523,15 @@ export function ReleasesView({
 
                   <button
                     type="button"
-                    disabled={syncingRepo === repo.name}
-                    onClick={() => void handleSync(repo.name)}
-                    title={`Sync ${repo.name}`}
-                    aria-label={`Sync ${repo.name}`}
+                    disabled={syncingRepo === repo.fullName}
+                    onClick={() => void handleSync(repo)}
+                    title={`Sync ${repoLabelText}`}
+                    aria-label={`Sync ${repoLabelText}`}
                     className="ml-auto rounded border border-slate-700 p-1 text-slate-400 disabled:opacity-50"
                   >
                     <RefreshCw
                       className={`h-3.5 w-3.5 ${
-                        syncingRepo === repo.name ? "animate-spin" : ""
+                        syncingRepo === repo.fullName ? "animate-spin" : ""
                       }`}
                     />
                   </button>

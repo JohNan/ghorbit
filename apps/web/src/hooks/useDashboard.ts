@@ -40,6 +40,7 @@ export function useDashboard() {
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const [showMuted, setShowMuted] = useState(false);
   const [filters, setFilters] = useState<DashboardFilters>({
+    owner: null,
     groupId: null,
     visibility: "all",
     search: "",
@@ -175,29 +176,47 @@ export function useDashboard() {
       }
     },
 
-    syncRepo: (repo: string) =>
-      runMutation(() => apiClient.syncRepo(repo), `Synced ${repo}.`),
+    syncRepo: (owner: string, repo: string) =>
+      runMutation(() => apiClient.syncRepo(owner, repo), `Synced ${owner}/${repo}.`),
 
     markSeen: () =>
       runMutation(() => apiClient.markSeen(), "Marked all items as seen."),
 
-    mergePr: (repo: string, number: number, method: MergeMethod) =>
-      runMutation(() => apiClient.mergePr(repo, number, method), `Merged ${repo}#${number} (${method}).`),
+    mergePr: (owner: string, repo: string, number: number, method: MergeMethod) =>
+      runMutation(
+        () => apiClient.mergePr(owner, repo, number, method),
+        `Merged ${owner}/${repo}#${number} (${method}).`,
+      ),
 
-    updatePrBranch: (repo: string, number: number) =>
-      runMutation(() => apiClient.updatePrBranch(repo, number), `Updated branch for ${repo}#${number}.`),
+    updatePrBranch: (owner: string, repo: string, number: number) =>
+      runMutation(
+        () => apiClient.updatePrBranch(owner, repo, number),
+        `Updated branch for ${owner}/${repo}#${number}.`,
+      ),
 
-    rerunPrCi: (repo: string, number: number) =>
-      runMutation(() => apiClient.rerunPrCi(repo, number), `Re-triggered failed CI for ${repo}#${number}.`),
+    rerunPrCi: (owner: string, repo: string, number: number) =>
+      runMutation(
+        () => apiClient.rerunPrCi(owner, repo, number),
+        `Re-triggered failed CI for ${owner}/${repo}#${number}.`,
+      ),
 
-    closePr: (repo: string, number: number) =>
-      runMutation(() => apiClient.closePr(repo, number), `Closed PR ${repo}#${number}.`),
+    closePr: (owner: string, repo: string, number: number) =>
+      runMutation(
+        () => apiClient.closePr(owner, repo, number),
+        `Closed PR ${owner}/${repo}#${number}.`,
+      ),
 
-    commentPr: (repo: string, number: number, body: string) =>
-      runMutation(() => apiClient.commentPr(repo, number, body), `Commented on ${repo}#${number}.`),
+    commentPr: (owner: string, repo: string, number: number, body: string) =>
+      runMutation(
+        () => apiClient.commentPr(owner, repo, number, body),
+        `Commented on ${owner}/${repo}#${number}.`,
+      ),
 
-    approvePr: (repo: string, number: number) =>
-      runMutation(() => apiClient.approvePr(repo, number), `Approved ${repo}#${number}.`),
+    approvePr: (owner: string, repo: string, number: number) =>
+      runMutation(
+        () => apiClient.approvePr(owner, repo, number),
+        `Approved ${owner}/${repo}#${number}.`,
+      ),
 
     bulkMergeDependabot: async (
       payload: BulkMergeDependabotRequest,
@@ -220,31 +239,49 @@ export function useDashboard() {
       }
     },
 
-    closeIssue: (repo: string, number: number) =>
-      runMutation(() => apiClient.closeIssue(repo, number), `Closed issue ${repo}#${number}.`),
-
-    commentIssue: (repo: string, number: number, body: string) =>
-      runMutation(() => apiClient.commentIssue(repo, number, body), `Commented on ${repo}#${number}.`),
-
-    setIssueLabels: (repo: string, number: number, labels: string[]) =>
-      runMutation(() => apiClient.setIssueLabels(repo, number, labels), `Updated labels on ${repo}#${number}.`),
-
-    updateRelease: (repo: string, releaseId: number, body: PublishReleaseRequest) =>
+    closeIssue: (owner: string, repo: string, number: number) =>
       runMutation(
-        () => apiClient.updateRelease(repo, releaseId, body),
-        body.draft === false ? `Published release in ${repo}.` : `Saved release draft in ${repo}.`,
+        () => apiClient.closeIssue(owner, repo, number),
+        `Closed issue ${owner}/${repo}#${number}.`,
       ),
 
-    createRelease: (repo: string, body: CreateReleaseRequest) =>
+    commentIssue: (owner: string, repo: string, number: number, body: string) =>
       runMutation(
-        () => apiClient.createRelease(repo, body),
-        body.draft ? `Created draft ${body.tagName} in ${repo}.` : `Published ${body.tagName} in ${repo}.`,
+        () => apiClient.commentIssue(owner, repo, number, body),
+        `Commented on ${owner}/${repo}#${number}.`,
       ),
 
-    dispatchWorkflow: (repo: string, fileName: string, body: DispatchWorkflowRequest) =>
+    setIssueLabels: (owner: string, repo: string, number: number, labels: string[]) =>
       runMutation(
-        () => apiClient.dispatchWorkflow(repo, fileName, body),
-        `Dispatched ${fileName} in ${repo}.`,
+        () => apiClient.setIssueLabels(owner, repo, number, labels),
+        `Updated labels on ${owner}/${repo}#${number}.`,
+      ),
+
+    updateRelease: (owner: string, repo: string, releaseId: number, body: PublishReleaseRequest) =>
+      runMutation(
+        () => apiClient.updateRelease(owner, repo, releaseId, body),
+        body.draft === false
+          ? `Published release in ${owner}/${repo}.`
+          : `Saved release draft in ${owner}/${repo}.`,
+      ),
+
+    createRelease: (owner: string, repo: string, body: CreateReleaseRequest) =>
+      runMutation(
+        () => apiClient.createRelease(owner, repo, body),
+        body.draft
+          ? `Created draft ${body.tagName} in ${owner}/${repo}.`
+          : `Published ${body.tagName} in ${owner}/${repo}.`,
+      ),
+
+    dispatchWorkflow: (
+      owner: string,
+      repo: string,
+      fileName: string,
+      body: DispatchWorkflowRequest,
+    ) =>
+      runMutation(
+        () => apiClient.dispatchWorkflow(owner, repo, fileName, body),
+        `Dispatched ${fileName} in ${owner}/${repo}.`,
         { reload: false },
       ),
 
@@ -261,8 +298,11 @@ export function useDashboard() {
     unsnooze: (targetType: SnoozeTargetType, targetKey: string) =>
       runMutation(() => apiClient.unsnooze({ targetType, targetKey }), "Item unsnoozed."),
 
-    updateRepoSettings: (repo: string, patch: RepoSettingsPatch) =>
-      runMutation(() => apiClient.updateRepoSettings(repo, patch), `Updated ${repo} settings.`),
+    updateRepoSettings: (owner: string, repo: string, patch: RepoSettingsPatch) =>
+      runMutation(
+        () => apiClient.updateRepoSettings(owner, repo, patch),
+        `Updated ${owner}/${repo} settings.`,
+      ),
 
     createGroup: (body: CreateGroupRequest) =>
       runMutation(() => apiClient.createGroup(body), `Created group "${body.name}".`),
@@ -274,7 +314,10 @@ export function useDashboard() {
       runMutation(() => apiClient.deleteGroup(id), "Deleted group."),
 
     dispatchOrbit: (body: OrbitDispatchRequest): Promise<OrbitDispatchResponse> =>
-      runMutation(() => apiClient.dispatchOrbit(body), `Dispatched Orbit task for ${body.repo}.`),
+      runMutation(
+        () => apiClient.dispatchOrbit(body),
+        `Dispatched Orbit task for ${body.owner ? `${body.owner}/${body.repo}` : body.repo}.`,
+      ),
   };
 
   return {

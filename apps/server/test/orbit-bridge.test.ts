@@ -3,7 +3,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { AddressInfo } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { WebSocketServer } from "ws";
 import type { AppConfig } from "../src/config.js";
 import { openDatabase } from "../src/db/database.js";
@@ -18,6 +18,8 @@ import {
 
 function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
+    ghOrgs: [],
+    ghOrgTokens: {},
     port: 3000,
     host: "127.0.0.1",
     dataDir: ":memory:",
@@ -496,5 +498,134 @@ describe("OrbitBridge", () => {
     expect(idleIdx).toBeGreaterThanOrEqual(0);
     expect(promptIdx).toBeGreaterThan(idleIdx);
     expect(enterIdx).toBe(promptIdx + 1);
+  });
+
+  it("verifies git remote owner to prevent cross-owner workspace and session bleed", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-owner-bleed-"));
+    tempDirs.push(workspaceDir);
+
+    const octoDir = path.join(workspaceDir, "shared-repo", ".git");
+    fs.mkdirSync(octoDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(octoDir, "config"),
+      '[remote "origin"]\n\turl = https://github.com/octocat/shared-repo.git\n',
+      "utf8",
+    );
+
+    const acmeDir = path.join(workspaceDir, "acme-org-shared-repo", ".git");
+    fs.mkdirSync(acmeDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(acmeDir, "config"),
+      '[remote "origin"]\n\turl = git@github.com:acme-org/shared-repo.git\n',
+      "utf8",
+    );
+
+    const httpServer = http.createServer((req, res) => {
+      if (req.url === "/api/sessions") {
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(
+          JSON.stringify({
+            sessions: [{ id: "shared-repo", running: true, agentState: "idle" }],
+          }),
+        );
+        return;
+      }
+      res.writeHead(404).end();
+    });
+    httpServers.push(httpServer);
+    await new Promise<void>((resolve) => httpServer.listen(0, "127.0.0.1", () => resolve()));
+    const address = httpServer.address() as AddressInfo;
+
+    const { bridge } = setupBridge({
+      orbitApiUrl: `http://127.0.0.1:${address.port}`,
+      workspaceDir,
+    });
+    await bridge.pollSessions();
+
+    expect(bridge.resolveWorkspaceName("shared-repo", "octocat")).toBe("shared-repo");
+    expect(bridge.resolveWorkspaceName("shared-repo", "acme-org")).toBe("acme-org-shared-repo");
+    expect(bridge.resolveWorkspaceName("shared-repo", "other-org")).toBeNull();
+    expect(bridge.workspaceExists("shared-repo", "other-org")).toBe(false);
+
+    expect(bridge.getSessionForRepo("octocat", "shared-repo")?.id).toBe("shared-repo");
+    expect(bridge.getSessionForRepo("acme-org", "shared-repo")).toBeNull();
+    expect(bridge.getSessionForRepo("other-org", "shared-repo")).toBeNull();
+  });
+
+  it("uses a collision-safe clone directory when direct repo dir belongs to another owner", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-collision-"));
+    tempDirs.push(workspaceDir);
+
+    const octoDir = path.join(workspaceDir, "shared-repo", ".git");
+    fs.mkdirSync(octoDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(octoDir, "config"),
+      '[remote "origin"]\n\turl = https://github.com/octocat/shared-repo.git\n',
+      "utf8",
+    );
+
+    const { bridge, repo } = setupBridge({
+      orbitApiUrl: "http://127.0.0.1:7681",
+      ghOrgTokens: { "acme-org": "ghp_acme_clone_token" },
+      ghOrgs: ["acme-org"],
+      workspaceDir,
+    });
+
+    const cloneSpy = vi.spyOn(bridge, "ensureWorkspaceCloned").mockResolvedValue(true);
+    const sendSpy = vi.spyOn(bridge, "sendPromptToOrbit").mockResolvedValue();
+
+    const result = await bridge.dispatch(
+      {
+        repo: "shared-repo",
+        owner: "acme-org",
+        action: "custom",
+        prompt: "Inspect repo",
+      },
+      "acme-org",
+    );
+
+    expect(cloneSpy).toHaveBeenCalledWith("acme-org", "shared-repo", "acme-org-shared-repo");
+    expect(sendSpy).toHaveBeenCalledWith("acme-org-shared-repo", "Inspect repo");
+    expect(result.cloned).toBe(true);
+    expect(result.dispatch.repoOwner).toBe("acme-org");
+    expect(repo.listOrbitDispatches()[0]?.repoOwner).toBe("acme-org");
+  });
+
+  it("requires an owner-specific token when cloning without default GH_TOKEN", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-token-"));
+    tempDirs.push(workspaceDir);
+
+    const { bridge } = setupBridge({
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: { "acme-org": "ghp_acme_only_token" },
+      workspaceDir,
+    });
+
+    await expect(bridge.ensureWorkspaceCloned("other-org", "missing-repo")).rejects.toMatchObject({
+      status: 503,
+    });
+  });
+
+  it("throws 409 when target clone directory belongs to a different repository", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-conflict-dir-"));
+    tempDirs.push(workspaceDir);
+
+    const conflictGitDir = path.join(workspaceDir, "acme-org-shared-app", ".git");
+    fs.mkdirSync(conflictGitDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(conflictGitDir, "config"),
+      '[remote "origin"]\n\turl = https://github.com/other-org/other-repo.git\n',
+      "utf8",
+    );
+
+    const { bridge } = setupBridge({
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: { "acme-org": "ghp_acme_only_token" },
+      workspaceDir,
+    });
+
+    await expect(
+      bridge.ensureWorkspaceCloned("acme-org", "shared-app", "acme-org-shared-app"),
+    ).rejects.toMatchObject({ status: 409 });
   });
 });

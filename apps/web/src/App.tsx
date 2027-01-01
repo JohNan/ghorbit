@@ -130,11 +130,38 @@ export function App() {
   const activeReleaseRepo = useMemo(() => {
     if (!releaseTarget) return null;
     return (
-      repos.find((r) => r.name === releaseTarget.repo.name) ??
-      queue?.readyToRelease.find((r) => r.name === releaseTarget.repo.name) ??
+      repos.find((r) => r.fullName === releaseTarget.repo.fullName) ??
+      queue?.readyToRelease.find((r) => r.fullName === releaseTarget.repo.fullName) ??
       releaseTarget.repo
     );
   }, [releaseTarget, repos, queue]);
+
+  const ownerSummaries = useMemo(() => {
+    const counts = new Map<string, { owner: string; count: number }>();
+    for (const repo of repos) {
+      const key = repo.owner.toLowerCase();
+      const existing = counts.get(key);
+      if (existing) {
+        existing.count += 1;
+      } else {
+        counts.set(key, { owner: repo.owner, count: 1 });
+      }
+    }
+    return [...counts.values()].sort((a, b) =>
+      a.owner.toLowerCase().localeCompare(b.owner.toLowerCase()),
+    );
+  }, [repos]);
+  const showOwner = ownerSummaries.length > 1;
+
+  useEffect(() => {
+    if (!filters.owner || repos.length === 0) return;
+    const exists = ownerSummaries.some(
+      (entry) => entry.owner.toLowerCase() === filters.owner?.toLowerCase(),
+    );
+    if (!exists || ownerSummaries.length <= 1) {
+      setFilters((prev) => (prev.owner ? { ...prev, owner: null } : prev));
+    }
+  }, [filters.owner, ownerSummaries, repos.length, setFilters]);
 
   const filteredReadyToMerge = useMemo(
     () => filterPullRequests(queue?.readyToMerge ?? [], filters),
@@ -322,7 +349,11 @@ export function App() {
               <code className="gho-mono rounded bg-amber-500/20 px-1 py-0.5 text-amber-200">
                 GH_TOKEN
               </code>{" "}
-              in the server environment and trigger a sync to populate repositories, pull requests,
+              (or{" "}
+              <code className="gho-mono rounded bg-amber-500/20 px-1 py-0.5 text-amber-200">
+                GH_ORG_TOKENS
+              </code>
+              ) in the server environment and trigger a sync to populate repositories, pull requests,
               issues, and releases.
             </div>
           </div>
@@ -400,6 +431,46 @@ export function App() {
               )}
             </div>
 
+            {/* Owner Pills */}
+            {showOwner && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => setFilters((prev) => ({ ...prev, owner: null }))}
+                  className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                    !filters.owner
+                      ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-200"
+                      : "border-slate-700 bg-slate-800/50 text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  All owners
+                </button>
+                {ownerSummaries.map(({ owner, count }) => {
+                  const active = filters.owner?.toLowerCase() === owner.toLowerCase();
+                  return (
+                    <button
+                      key={owner.toLowerCase()}
+                      type="button"
+                      onClick={() =>
+                        setFilters((prev) => ({
+                          ...prev,
+                          owner: active ? null : owner,
+                        }))
+                      }
+                      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition ${
+                        active
+                          ? "border-indigo-500/60 bg-indigo-500/15 text-indigo-100"
+                          : "border-slate-700 bg-slate-800/50 text-slate-300 hover:border-slate-600"
+                      }`}
+                    >
+                      <span>{owner}</span>
+                      <span className="gho-mono text-[10px] text-slate-500">{count}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+
             {/* Group Pills */}
             {groups.length > 0 && (
               <div className="flex flex-wrap items-center gap-1.5">
@@ -475,6 +546,7 @@ export function App() {
             openIssues={filteredIssues}
             dependabotPrs={filteredDependabot}
             groups={groups}
+            showOwner={showOwner}
             orbitEnabled={orbitEnabled}
             orbitPublicUrl={orbitPublicUrl}
             searchQuery={filters.search}
@@ -503,6 +575,7 @@ export function App() {
               <ReleasesView
                 repos={filteredPortfolio}
                 groups={groups}
+                showOwner={showOwner}
                 showMuted={showMuted}
                 onToggleShowMuted={() => setShowMuted((prev) => !prev)}
                 onSyncRepo={actions.syncRepo}
@@ -512,6 +585,7 @@ export function App() {
               <PortfolioView
                 repos={filteredPortfolio}
                 groups={groups}
+                showOwner={showOwner}
                 showMuted={showMuted}
                 onToggleShowMuted={() => setShowMuted((prev) => !prev)}
                 orbitEnabled={orbitEnabled}
@@ -571,10 +645,10 @@ export function App() {
           <CommentModal
             target={commentTarget}
             onClose={() => setCommentTarget(null)}
-            onSubmitComment={(kind, repo, number, body) =>
+            onSubmitComment={(kind, owner, repo, number, body) =>
               kind === "pr"
-                ? actions.commentPr(repo, number, body)
-                : actions.commentIssue(repo, number, body)
+                ? actions.commentPr(owner, repo, number, body)
+                : actions.commentIssue(owner, repo, number, body)
             }
             onSubmitLabels={actions.setIssueLabels}
           />

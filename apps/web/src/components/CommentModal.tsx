@@ -6,12 +6,14 @@ export type CommentModalTarget =
   | {
       mode: "comment";
       kind: "pr" | "issue";
+      repoOwner: string;
       repoName: string;
       number: number;
       title: string;
     }
   | {
       mode: "labels";
+      repoOwner: string;
       repoName: string;
       number: number;
       title: string;
@@ -21,8 +23,14 @@ export type CommentModalTarget =
 interface CommentModalProps {
   target: CommentModalTarget | null;
   onClose: () => void;
-  onSubmitComment: (kind: "pr" | "issue", repo: string, number: number, body: string) => Promise<unknown>;
-  onSubmitLabels: (repo: string, number: number, labels: string[]) => Promise<unknown>;
+  onSubmitComment: (
+    kind: "pr" | "issue",
+    owner: string,
+    repo: string,
+    number: number,
+    body: string,
+  ) => Promise<unknown>;
+  onSubmitLabels: (owner: string, repo: string, number: number, labels: string[]) => Promise<unknown>;
 }
 
 export function CommentModal({
@@ -71,7 +79,7 @@ export function CommentModal({
       }
       setSubmitting(true);
       try {
-        await onSubmitComment(target.kind, target.repoName, target.number, trimmed);
+        await onSubmitComment(target.kind, target.repoOwner, target.repoName, target.number, trimmed);
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to post comment.");
@@ -81,7 +89,7 @@ export function CommentModal({
     } else {
       setSubmitting(true);
       try {
-        await onSubmitLabels(target.repoName, target.number, parsedLabels);
+        await onSubmitLabels(target.repoOwner, target.repoName, target.number, parsedLabels);
         onClose();
       } catch (err) {
         setError(err instanceof Error ? err.message : "Failed to update labels.");
@@ -117,7 +125,7 @@ export function CommentModal({
               </span>
             </div>
             <p className="mt-0.5 truncate text-xs text-slate-400">
-              {target.repoName} — {target.title}
+              {target.repoOwner}/{target.repoName} — {target.title}
             </p>
           </div>
           <button
