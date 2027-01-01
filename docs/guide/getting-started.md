@@ -26,6 +26,25 @@ Create a **Fine-grained personal access token** scoped to your target user or or
 Explicitly **do NOT grant** `Administration`, `Secrets`, `Variables`, `Webhooks`, `Deployments`, or any Organization-level permissions. ghOrbit does not require them and enforces least privilege.
 :::
 
+### Multi-Organization Setup (Optional)
+
+You can sync repositories from your personal account and one or more GitHub organizations in the same ghOrbit instance:
+
+- **Fine-grained PATs (recommended)**: Because each fine-grained PAT is scoped to a single **Resource Owner** (user or org), create one PAT per org and configure:
+
+  ```env
+  GH_TOKEN=github_pat_personal_token
+  GH_ORG_TOKENS=your-org=github_pat_org_token,acme-org=github_pat_other_org_token
+  ```
+
+  Each org listed in `GH_ORG_TOKENS` is automatically added to sync. Check whether your org enforces a maximum PAT lifetime (e.g., ≤366 days) or requires org admin approval.
+- **Single classic PAT**: If one classic token already has access across your orgs, list the additional org logins in `GH_ORGS`:
+
+  ```env
+  GH_TOKEN=ghp_classic_token
+  GH_ORGS=your-org,acme-org
+  ```
+
 ## 2. Local Development Quick Start
 
 Use `mise` to install pinned tool versions and run the monorepo dev servers concurrently (Hono API on port `3000`, Vite SPA on port `5173` proxying `/api` to `http://127.0.0.1:3000`):
@@ -34,7 +53,7 @@ Use `mise` to install pinned tool versions and run the monorepo dev servers conc
 # Copy environment template and restrict permissions
 cp .env.example .env
 chmod 600 .env
-# Edit .env and set GH_TOKEN (and optionally GH_OWNER, WORKSPACE_DIR, ORBIT_*)
+# Edit .env and set GH_TOKEN (and optionally GH_OWNER, GH_ORGS, GH_ORG_TOKENS, WORKSPACE_DIR, ORBIT_*)
 
 # Trust mise.toml and install pinned Node 24.15.0 + pnpm 10.30.3
 mise trust

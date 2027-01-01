@@ -31,9 +31,15 @@ interface ReleaseDrawerProps {
   repo: RepoSummary | null;
   initialTab?: ReleaseDrawerTab;
   onClose: () => void;
-  onUpdateRelease: (repo: string, releaseId: number, body: PublishReleaseRequest) => Promise<unknown>;
-  onCreateRelease: (repo: string, body: CreateReleaseRequest) => Promise<unknown>;
+  onUpdateRelease: (
+    owner: string,
+    repo: string,
+    releaseId: number,
+    body: PublishReleaseRequest,
+  ) => Promise<unknown>;
+  onCreateRelease: (owner: string, repo: string, body: CreateReleaseRequest) => Promise<unknown>;
   onDispatchWorkflow: (
+    owner: string,
     repo: string,
     fileName: string,
     body: { ref: string; inputs: Record<string, string | boolean | number> },
@@ -160,7 +166,7 @@ export function ReleaseDrawer({
     }
     setLoadingRuns(true);
     try {
-      const data = await apiClient.getWorkflowRuns(repo.name, selectedWorkflowFile);
+      const data = await apiClient.getWorkflowRuns(repo.owner, repo.name, selectedWorkflowFile);
       setRuns(data.runs);
     } catch {
       setRuns([]);
@@ -202,7 +208,7 @@ export function ReleaseDrawer({
     setSaving(true);
     try {
       if (selectedRelease) {
-        await onUpdateRelease(repo.name, selectedRelease.id, {
+        await onUpdateRelease(repo.owner, repo.name, selectedRelease.id, {
           tagName: trimmedTag,
           targetCommitish: targetCommitish.trim() || undefined,
           name: title.trim() || trimmedTag,
@@ -211,7 +217,7 @@ export function ReleaseDrawer({
           prerelease: isPrerelease,
         });
       } else {
-        await onCreateRelease(repo.name, {
+        await onCreateRelease(repo.owner, repo.name, {
           tagName: trimmedTag,
           targetCommitish: targetCommitish.trim() || undefined,
           name: title.trim() || trimmedTag,
@@ -265,7 +271,7 @@ export function ReleaseDrawer({
 
     setDispatching(true);
     try {
-      await onDispatchWorkflow(repo.name, activeWorkflow.fileName, {
+      await onDispatchWorkflow(repo.owner, repo.name, activeWorkflow.fileName, {
         ref: workflowRef.trim() || repo.defaultBranch,
         inputs: coerced,
       });
@@ -293,7 +299,7 @@ export function ReleaseDrawer({
             <div className="flex flex-wrap items-center gap-2">
               <Rocket className="h-4 w-4 text-indigo-400" />
               <h2 className="truncate text-sm font-semibold text-slate-100">
-                {repo.name} — Releases
+                {repo.fullName} — Releases
               </h2>
               <ReleaseStatusBadge
                 status={repo.releaseStatus}
@@ -549,7 +555,7 @@ export function ReleaseDrawer({
           ) : repo.releaseWorkflows.length === 0 ? (
             <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-6 text-center text-xs text-slate-400">
               No <span className="gho-mono">workflow_dispatch</span> release workflows were
-              discovered in <span className="gho-mono">{repo.name}</span>.
+              discovered in <span className="gho-mono">{repo.fullName}</span>.
             </div>
           ) : (
             <div className="space-y-5">

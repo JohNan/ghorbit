@@ -16,6 +16,8 @@ ghOrbit is structured as a minimal TypeScript monorepo with zero native runtime 
 
 `GitHubSyncService` (`apps/server/src/services/github-sync.ts`) combines GitHub **GraphQL** and **REST** APIs to keep API quota usage low:
 
+- **Multi-owner sync & per-owner clients**: Syncs the primary account via `viewer` (or `repositoryOwner(login:)` when `GH_OWNER` is set) plus each additional organization configured via `GH_ORGS` or `GH_ORG_TOKENS` using `repositoryOwner(login:)`. Caches GitHub API clients per owner (using each owner's `GH_ORG_TOKENS` entry or falling back to `GH_TOKEN`).
+- **Partial sync safety**: If syncing one organization fails (e.g., expired org PAT or transient error), ghOrbit records the error for that owner and preserves the failed org's previously cached repositories instead of pruning them.
 - **Batched GraphQL queries**: Fetches repository metadata, default branch CI rollup, allowed merge methods (`squash`, `merge`, `rebase`), open PRs (with CI checks/contexts, labels, diff stats, mergeability, and review decision), and open issues efficiently.
 - **ETag-aware compare & commit tracking**: Stores `compare_etag`, `compared_base_ref`, `compared_head_sha`, and `workflows_sha` per repository in SQLite so unchanged repos skip redundant compare and workflow YAML fetches.
 - **Workflow YAML discovery**: Parses candidate `.github/workflows/*.yml` / `*.yaml` files containing `workflow_dispatch` triggers into structured typed input metadata (`string`, `boolean`, `choice`, `number`, `environment`).
@@ -34,12 +36,12 @@ PRAGMA foreign_keys = ON;
 PRAGMA busy_timeout = 5000;
 ```
 
-Core tables:
-- `schema_migrations` — Versioned schema tracking.
-- `repos`, `repo_groups`, `repo_group_assignments` — Portfolio metadata, pinning/muting, ETag cache, and group relations (`ON DELETE CASCADE`). First boot seeds 5 default groups (`home-assistant`, `mobile`, `web`, `infra-tools`, `other`).
+Core tables (schema v2):
+- `schema_migrations` — Versioned schema tracking. An automatic `v1 → v2` migration re-keys repositories by `full_name` (`owner/repo`, `COLLATE NOCASE`) while preserving existing settings, snoozes, group assignments, and Orbit dispatch records.
+- `repos`, `repo_groups`, `repo_group_assignments` — Portfolio metadata keyed by `full_name` (`owner/repo`, `COLLATE NOCASE`), pinning/muting, ETag cache, and group relations (`ON DELETE CASCADE`). First boot seeds 5 default groups (`home-assistant`, `mobile`, `web`, `infra-tools`, `other`).
 - `pull_requests`, `issues`, `releases`, `release_workflows` — Synced GitHub state indexed by update/creation time.
 - `triage_state` — Timed (`snoozed_until`) and activity-triggered (`snooze_until_activity`, `snoozed_remote_updated_at`) snoozes.
-- `orbit_dispatches` — Audit history of sent and failed [Orbit](https://johnan.github.io/orbit/) prompts.
+- `orbit_dispatches` — Audit history of sent and failed [Orbit](https://johnan.github.io/orbit/) prompts, including `repo_owner` for multi-owner attribution.
 - `sync_runs` & `meta` — Sync history, rate-limit telemetry, and global `lastSeenAt` marker.
 
 ## Workbox PWA Service Worker
@@ -75,5 +77,5 @@ Core tables:
 - **CSRF Protection**: Mutating requests (`POST`, `PATCH`, `PUT`, `DELETE`) to `/api/*` reject `Sec-Fetch-Site: cross-site` and validate the `Origin` header against the request origin or explicit `GHORBIT_CORS_ORIGIN` allowlist (valid Bearer tokens bypass browser-origin checks).
 - **CORS Allowlist**: Empty `GHORBIT_CORS_ORIGIN` means same-origin only. Wildcard `*` entries are ignored.
 - **Safe Markdown**: `SafeMarkdown` uses `react-markdown` + `remark-gfm` **without** `rehype-raw` (no raw HTML injection), passes every link and image URL through `sanitizeMarkdownUrl()`, adds `rel="noopener noreferrer"` to external links, and sets `referrerPolicy="no-referrer"` on images.
-- **Ephemeral Git Auth & Redaction**: Auto-cloning runs `git` with `shell: false`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, and an ephemeral `http.extraheader` env variable. `redactSecrets()` scrubs `GH_TOKEN`, `ORBIT_AUTH_TOKEN`, `GHORBIT_AUTH_TOKEN`, and base64/bearer headers from all error messages and logs.
+- **Ephemeral Git Auth & Redaction**: Auto-cloning runs `git` with `shell: false`, `GIT_CONFIG_GLOBAL=/dev/null`, `GIT_TERMINAL_PROMPT=0`, and an ephemeral `http.extraheader` env variable. `redactSecrets()` scrubs `GH_TOKEN`, all tokens configured in `GH_ORG_TOKENS`, `ORBIT_AUTH_TOKEN`, `GHORBIT_AUTH_TOKEN`, and base64/bearer headers from all error messages and logs.
 - **Input Validation**: All route parameters and JSON payloads are validated with Zod (`RepoNameSchema`, `WorkflowFileSchema`, `GitRefNameSchema`, `GROUP_ID_REGEX`, positive safe integers). Workspace and static asset paths are verified with `path.resolve()` prefix checks to prevent path traversal.

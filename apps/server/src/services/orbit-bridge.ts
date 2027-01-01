@@ -9,8 +9,13 @@ import {
   type OrbitSession,
   OrbitSessionSchema,
   REPO_NAME_REGEX,
+  RepoOwnerSchema,
 } from "@ghorbit/shared";
-import type { AppConfig } from "../config.js";
+import {
+  type AppConfig,
+  collectConfigSecrets,
+  resolveGitHubToken,
+} from "../config.js";
 import type { GhorbitRepository } from "../db/repository.js";
 import { HttpError, redactSecrets } from "../middleware/security.js";
 
@@ -81,6 +86,7 @@ interface WorkspaceIndex {
   byOwnerRepo: Map<string, string>;
   byRepoName: Map<string, string>;
   dirToRepo: Map<string, string>;
+  dirToOwnerRepo: Map<string, ParsedGitHubRemote>;
 }
 
 const DEFAULT_TIMINGS: Required<OrbitBridgeTimings> = {
@@ -283,6 +289,7 @@ export class OrbitBridge {
     byOwnerRepo: new Map(),
     byRepoName: new Map(),
     dirToRepo: new Map(),
+    dirToOwnerRepo: new Map(),
   };
 
   constructor(options: {
@@ -315,6 +322,7 @@ export class OrbitBridge {
     const byOwnerRepo = new Map<string, string>();
     const byRepoName = new Map<string, string>();
     const dirToRepo = new Map<string, string>();
+    const dirToOwnerRepo = new Map<string, ParsedGitHubRemote>();
 
     try {
       const entries = fs.readdirSync(path.resolve(this.config.workspaceDir), {
@@ -347,6 +355,7 @@ export class OrbitBridge {
           byRepoName.set(parsed.repoLower, dirName);
         }
         dirToRepo.set(dirName, parsed.repo);
+        dirToOwnerRepo.set(dirName, parsed);
       }
     } catch {
       // Leave index empty if workspace directory does not exist or cannot be read.
@@ -357,6 +366,7 @@ export class OrbitBridge {
       byOwnerRepo,
       byRepoName,
       dirToRepo,
+      dirToOwnerRepo,
     };
     return this.workspaceIndex;
   }
@@ -373,31 +383,81 @@ export class OrbitBridge {
       return null;
     }
 
+    const index = this.refreshWorkspaceIndex(forceRefresh);
+    const repoLower = repoName.toLowerCase();
+    const ownerLower = owner?.toLowerCase();
+
+    if (ownerLower) {
+      const ownerMatch = index.byOwnerRepo.get(`${ownerLower}/${repoLower}`);
+      if (ownerMatch) {
+        try {
+          const candidatePath = resolveSafeWorkspacePath(this.config.workspaceDir, ownerMatch);
+          if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isDirectory()) {
+            return ownerMatch;
+          }
+        } catch {
+          // Fall through to direct path check.
+        }
+      }
+    }
+
     try {
       if (fs.existsSync(directDir) && fs.statSync(directDir).isDirectory()) {
+        if (ownerLower) {
+          let remote = index.dirToOwnerRepo.get(repoName);
+          if (!remote) {
+            const rawRemote = readOriginRemoteFromGitDir(directDir);
+            remote = rawRemote ? parseGitHubRepoFromRemoteUrl(rawRemote) ?? undefined : undefined;
+          }
+          if (remote) {
+            if (remote.ownerLower === ownerLower && remote.repoLower === repoLower) {
+              return repoName;
+            }
+            return null;
+          }
+        }
         return repoName;
       }
     } catch {
-      // Continue to remote index lookup.
+      // Continue to repo-name fallback when owner is unset.
     }
 
-    const index = this.refreshWorkspaceIndex(forceRefresh);
-    const repoLower = repoName.toLowerCase();
-    const matchedDir =
-      (owner ? index.byOwnerRepo.get(`${owner.toLowerCase()}/${repoLower}`) : undefined) ??
-      index.byRepoName.get(repoLower);
-    if (!matchedDir) {
-      return null;
-    }
-
-    try {
-      const candidatePath = resolveSafeWorkspacePath(this.config.workspaceDir, matchedDir);
-      if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isDirectory()) {
-        return matchedDir;
+    if (!ownerLower) {
+      const matchedDir = index.byRepoName.get(repoLower);
+      if (matchedDir) {
+        try {
+          const candidatePath = resolveSafeWorkspacePath(this.config.workspaceDir, matchedDir);
+          if (fs.existsSync(candidatePath) && fs.statSync(candidatePath).isDirectory()) {
+            return matchedDir;
+          }
+        } catch {
+          return null;
+        }
       }
-    } catch {
-      return null;
     }
+
+    return null;
+  }
+
+  public getSessionForRepo(owner: string, repoName: string): OrbitSession | null {
+    const wsName = this.resolveWorkspaceName(repoName, owner, false);
+    if (wsName) {
+      return this.sessions.get(wsName) ?? null;
+    }
+
+    const directSession = this.sessions.get(repoName);
+    if (directSession) {
+      const index = this.refreshWorkspaceIndex(false);
+      const remote = index.dirToOwnerRepo.get(repoName);
+      if (
+        !remote ||
+        (remote.ownerLower === owner.toLowerCase() &&
+          remote.repoLower === repoName.toLowerCase())
+      ) {
+        return directSession;
+      }
+    }
+
     return null;
   }
 
@@ -408,6 +468,13 @@ export class OrbitBridge {
       mapped.set(sessionId, session);
     }
     for (const [sessionId, session] of this.sessions) {
+      const remote = index.dirToOwnerRepo.get(sessionId);
+      if (remote) {
+        const ownerRepoKey = `${remote.ownerLower}/${remote.repoLower}`;
+        if (!mapped.has(ownerRepoKey)) {
+          mapped.set(ownerRepoKey, session);
+        }
+      }
       const repoName = index.dirToRepo.get(sessionId);
       if (repoName && !mapped.has(repoName)) {
         mapped.set(repoName, session);
@@ -438,8 +505,8 @@ export class OrbitBridge {
     }
   }
 
-  public workspaceExists(repoName: string): boolean {
-    return this.resolveWorkspaceName(repoName) !== null;
+  public workspaceExists(repoName: string, owner?: string): boolean {
+    return this.resolveWorkspaceName(repoName, owner) !== null;
   }
 
   public start(): void {
@@ -514,28 +581,47 @@ export class OrbitBridge {
     }
   }
 
-  public async ensureWorkspaceCloned(owner: string, repoName: string): Promise<boolean> {
-    const targetDir = resolveSafeWorkspacePath(this.config.workspaceDir, repoName);
-    if (fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory()) {
-      return false;
-    }
-
-    if (!this.config.ghToken) {
-      throw new HttpError(
-        503,
-        "Cannot clone missing workspace without GH_TOKEN configured",
-      );
-    }
-
-    if (!REPO_NAME_REGEX.test(owner) || owner === "." || owner === "..") {
+  public async ensureWorkspaceCloned(
+    owner: string,
+    repoName: string,
+    targetWorkspaceName?: string,
+  ): Promise<boolean> {
+    const parsedOwner = RepoOwnerSchema.safeParse(owner);
+    if (!parsedOwner.success) {
       throw new HttpError(400, "Invalid repository owner");
     }
 
+    const dirName = targetWorkspaceName ?? repoName;
+    const targetDir = resolveSafeWorkspacePath(this.config.workspaceDir, dirName);
+    if (fs.existsSync(targetDir) && fs.statSync(targetDir).isDirectory()) {
+      const existingRemoteRaw = readOriginRemoteFromGitDir(targetDir);
+      const existingRemote = existingRemoteRaw
+        ? parseGitHubRepoFromRemoteUrl(existingRemoteRaw)
+        : null;
+      if (
+        existingRemote &&
+        (existingRemote.ownerLower !== parsedOwner.data.toLowerCase() ||
+          existingRemote.repoLower !== repoName.toLowerCase())
+      ) {
+        throw new HttpError(
+          409,
+          `Workspace directory '${dirName}' belongs to a different repository (${existingRemote.owner}/${existingRemote.repo})`,
+        );
+      }
+      return false;
+    }
+
+    const token = resolveGitHubToken(this.config, parsedOwner.data);
+    if (!token) {
+      throw new HttpError(
+        503,
+        `Cannot clone missing workspace without GitHub token configured for owner '${parsedOwner.data}'`,
+      );
+    }
+
     fs.mkdirSync(path.resolve(this.config.workspaceDir), { recursive: true });
-    const basicAuth = Buffer.from(`x-access-token:${this.config.ghToken}`, "utf8").toString(
-      "base64",
-    );
-    const cloneUrl = `https://github.com/${owner}/${repoName}.git`;
+    const basicAuth = Buffer.from(`x-access-token:${token}`, "utf8").toString("base64");
+    const cloneUrl = `https://github.com/${parsedOwner.data}/${repoName}.git`;
 
     try {
       await execFileAsync("git", ["clone", "--", cloneUrl, targetDir], {
@@ -554,7 +640,7 @@ export class OrbitBridge {
     } catch (error) {
       const scrubbed = redactSecrets(
         error instanceof Error ? error.message : String(error),
-        [this.config.ghToken, this.config.orbitAuthToken, this.config.ghorbitAuthToken],
+        collectConfigSecrets(this.config),
       );
       throw new HttpError(502, `Git clone failed: ${scrubbed}`);
     }
@@ -758,7 +844,7 @@ export class OrbitBridge {
       throw new HttpError(503, "Orbit integration is disabled (ORBIT_API_URL not set)");
     }
 
-    resolveSafeWorkspacePath(this.config.workspaceDir, req.repo);
+    const directDir = resolveSafeWorkspacePath(this.config.workspaceDir, req.repo);
     const prompt = buildOrbitPrompt(req);
     let orbitUrl = this.buildOrbitPublicUrl(req.repo);
     let cloned = false;
@@ -770,8 +856,10 @@ export class OrbitBridge {
         workspaceName = existingWorkspace;
         cloned = false;
       } else {
-        cloned = await this.ensureWorkspaceCloned(owner, req.repo);
-        workspaceName = req.repo;
+        workspaceName = fs.existsSync(directDir) ? `${owner}-${req.repo}` : req.repo;
+        resolveSafeWorkspacePath(this.config.workspaceDir, workspaceName);
+        orbitUrl = this.buildOrbitPublicUrl(workspaceName);
+        cloned = await this.ensureWorkspaceCloned(owner, req.repo, workspaceName);
         this.refreshWorkspaceIndex(true);
       }
       orbitUrl = this.buildOrbitPublicUrl(workspaceName);
@@ -779,6 +867,7 @@ export class OrbitBridge {
       await this.sendPromptToOrbit(workspaceName, prompt);
       const record = this.repo.recordOrbitDispatch({
         repoName: req.repo,
+        repoOwner: owner,
         targetType: req.targetType ?? null,
         targetNumber: req.targetNumber ?? null,
         action: req.action,
@@ -793,10 +882,11 @@ export class OrbitBridge {
     } catch (error) {
       const message = redactSecrets(
         error instanceof Error ? error.message : String(error),
-        [this.config.ghToken, this.config.orbitAuthToken, this.config.ghorbitAuthToken],
+        collectConfigSecrets(this.config),
       );
       this.repo.recordOrbitDispatch({
         repoName: req.repo,
+        repoOwner: owner,
         targetType: req.targetType ?? null,
         targetNumber: req.targetNumber ?? null,
         action: req.action,

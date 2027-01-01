@@ -533,14 +533,15 @@ describe("filters & formatting utilities", () => {
 
     expect(groups.map((g) => g.repoName)).toEqual([
       "beta-repo",
-      "alpha-repo",
       "zeta-repo",
+      "alpha-repo",
       "invalid-date-a",
       "invalid-date-z",
     ]);
 
-    const zeta = groups[2]!;
+    const zeta = groups[1]!;
     expect(zeta.repoOwner).toBe("acme");
+    expect(zeta.repoFullName).toBe("acme/zeta-repo");
     expect(zeta.repoIsPrivate).toBe(true);
     expect(zeta.repoGroups).toEqual(["backend"]);
     expect(zeta.orbitSession).toEqual(sampleSession);
@@ -549,7 +550,8 @@ describe("filters & formatting utilities", () => {
     expect(zeta.unreadCount).toBe(2);
     expect(zeta.latestUpdatedAt).toBe("2026-01-02T12:00:00.000Z");
 
-    const alpha = groups[1]!;
+    const alpha = groups[2]!;
+    expect(alpha.repoFullName).toBe("octocat/alpha-repo");
     expect(alpha.unreadCount).toBe(0);
     expect(alpha.orbitSession).toBeNull();
     expect(alpha.localWorkspaceExists).toBe(false);
@@ -861,5 +863,145 @@ describe("filters & formatting utilities", () => {
     expect(desktopNoUrl.href).toBeNull();
     expect(desktopNoUrl.webHref).toBeNull();
     expect(desktopNoUrl.appHref).toBe("orbit://open?workspace=ha");
+  });
+
+  it("filters PRs, issues, and repos by owner and tracks owner in hasActiveFilters", () => {
+    const baseFilters = {
+      groupId: null,
+      visibility: "all" as const,
+      search: "",
+      showSnoozed: true,
+    };
+
+    expect(hasActiveFilters({ ...baseFilters, showSnoozed: false, owner: null })).toBe(false);
+    expect(hasActiveFilters({ ...baseFilters, showSnoozed: false, owner: undefined })).toBe(false);
+    expect(hasActiveFilters({ ...baseFilters, showSnoozed: false, owner: "acme-org" })).toBe(true);
+
+    const prs = [
+      makePr({ repoOwner: "octocat", repoName: "shared-app", number: 1 }),
+      makePr({ repoOwner: "acme-org", repoName: "shared-app", number: 2 }),
+    ];
+    expect(filterPullRequests(prs, { ...baseFilters, owner: "ACME-ORG" }).map((p) => p.number)).toEqual([2]);
+    expect(filterPullRequests(prs, { ...baseFilters, owner: "octocat" }).map((p) => p.number)).toEqual([1]);
+    expect(filterPullRequests(prs, { ...baseFilters, search: "acme-org" }).map((p) => p.number)).toEqual([2]);
+    expect(filterPullRequests(prs, { ...baseFilters, search: "octocat/shared-app" }).map((p) => p.number)).toEqual([1]);
+
+    const issues = [
+      makeIssue({ repoOwner: "octocat", repoName: "shared-app", number: 10, author: "alice" }),
+      makeIssue({ repoOwner: "acme-org", repoName: "shared-app", number: 20, author: "bob" }),
+    ];
+    expect(filterIssues(issues, { ...baseFilters, owner: "acme-org" }).map((i) => i.number)).toEqual([20]);
+    expect(filterIssues(issues, { ...baseFilters, search: "acme-org/shared-app" }).map((i) => i.number)).toEqual([20]);
+    expect(filterIssues(issues, { ...baseFilters, search: "OCTOCAT" }).map((i) => i.number)).toEqual([10]);
+
+    const repos = [
+      makeRepo({ owner: "octocat", name: "shared-app", fullName: "octocat/shared-app" }),
+      makeRepo({ owner: "acme-org", name: "shared-app", fullName: "acme-org/shared-app" }),
+    ];
+    expect(filterRepos(repos, { ...baseFilters, owner: "Acme-Org", showMuted: true }).map((r) => r.fullName)).toEqual([
+      "acme-org/shared-app",
+    ]);
+    expect(filterRepos(repos, { ...baseFilters, search: "octocat/shared-app", showMuted: true }).map((r) => r.fullName)).toEqual([
+      "octocat/shared-app",
+    ]);
+  });
+
+  it("keeps same-named repos under different owners separate in dependabot and issue groups", () => {
+    const depGroups = groupDependabotByRepo([
+      makePr({
+        repoOwner: "octocat",
+        repoName: "shared-app",
+        number: 1,
+        isBot: true,
+        isDependabot: true,
+        ciState: "SUCCESS",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makePr({
+        repoOwner: "acme-org",
+        repoName: "shared-app",
+        number: 2,
+        isBot: true,
+        isDependabot: true,
+        ciState: "SUCCESS",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makePr({
+        repoOwner: "Acme-Org",
+        repoName: "Shared-App",
+        number: 3,
+        isBot: true,
+        isDependabot: true,
+        ciState: "FAILURE",
+        mergeable: "MERGEABLE",
+        updatedAt: "2026-01-01T12:00:00.000Z",
+      }),
+    ]);
+
+    expect(depGroups.map((g) => g.repoFullName)).toEqual([
+      "acme-org/shared-app",
+      "octocat/shared-app",
+    ]);
+    expect(depGroups[0]!.prs.map((p) => p.number)).toEqual([2, 3]);
+    expect(depGroups[0]!.greenPrs.map((p) => p.number)).toEqual([2]);
+    expect(depGroups[0]!.failingCount).toBe(1);
+    expect(depGroups[1]!.prs.map((p) => p.number)).toEqual([1]);
+
+    const issueGroups = groupIssuesByRepo([
+      makeIssue({
+        repoOwner: "octocat",
+        repoName: "shared-app",
+        number: 11,
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makeIssue({
+        repoOwner: "acme-org",
+        repoName: "shared-app",
+        number: 22,
+        updatedAt: "2026-01-02T12:00:00.000Z",
+      }),
+      makeIssue({
+        repoOwner: "ACME-ORG",
+        repoName: "shared-app",
+        number: 23,
+        updatedAt: "2026-01-01T12:00:00.000Z",
+      }),
+    ]);
+
+    expect(issueGroups.map((g) => g.repoFullName)).toEqual([
+      "acme-org/shared-app",
+      "octocat/shared-app",
+    ]);
+    expect(issueGroups[0]!.issues.map((i) => i.number)).toEqual([22, 23]);
+    expect(issueGroups[1]!.issues.map((i) => i.number)).toEqual([11]);
+  });
+
+  it("tie-breaks same-named repo releases by owner", () => {
+    const repos = [
+      makeRepo({
+        owner: "octocat",
+        name: "shared-app",
+        fullName: "octocat/shared-app",
+        releaseStatus: "unreleased_commits",
+        unreleasedCommitCount: 3,
+        latestRelease: makeRelease({ publishedAt: "2026-01-10T00:00:00.000Z" }),
+      }),
+      makeRepo({
+        owner: "acme-org",
+        name: "shared-app",
+        fullName: "acme-org/shared-app",
+        releaseStatus: "unreleased_commits",
+        unreleasedCommitCount: 3,
+        latestRelease: makeRelease({ publishedAt: "2026-01-10T00:00:00.000Z" }),
+      }),
+    ];
+
+    for (const sortBy of ["name", "status", "unreleased", "published"] as const) {
+      expect(
+        filterAndSortRepoReleases(repos, { statusFilter: "all", sortBy }).map((r) => r.fullName),
+      ).toEqual(["acme-org/shared-app", "octocat/shared-app"]);
+    }
   });
 });

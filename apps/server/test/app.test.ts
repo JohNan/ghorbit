@@ -22,6 +22,8 @@ describe("createApp", () => {
 
   function setup(configOverrides: Partial<AppConfig> = {}) {
     const config: AppConfig = {
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -36,6 +38,7 @@ describe("createApp", () => {
     dbs.push(db);
     const repo = new GhorbitRepository(db);
     const syncService = new GitHubSyncService({ config, repo });
+    vi.spyOn(syncService, "syncRepo").mockResolvedValue();
     const actionsService = new GitHubActionsService({ config, repo, syncService });
     const orbitBridge = new OrbitBridge({ config, repo });
     const app = createApp({ config, repo, syncService, actionsService, orbitBridge });
@@ -270,6 +273,8 @@ describe("createApp", () => {
     } as unknown as Octokit;
 
     const config: AppConfig = {
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -282,6 +287,7 @@ describe("createApp", () => {
     dbs.push(db);
     const repo = new GhorbitRepository(db);
     const syncService = new GitHubSyncService({ config, repo });
+    vi.spyOn(syncService, "syncRepo").mockResolvedValue();
     const actionsService = new GitHubActionsService({
       config,
       repo,
@@ -412,6 +418,8 @@ describe("createApp", () => {
 
   it("maps upstream 4xx errors with secret redaction and validates approve body", async () => {
     const config: AppConfig = {
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -425,6 +433,7 @@ describe("createApp", () => {
     dbs.push(db);
     const repo = new GhorbitRepository(db);
     const syncService = new GitHubSyncService({ config, repo });
+    vi.spyOn(syncService, "syncRepo").mockResolvedValue();
     const actionsService = new GitHubActionsService({ config, repo, syncService });
     const orbitBridge = new OrbitBridge({ config, repo });
     vi.spyOn(actionsService, "closePr").mockRejectedValueOnce(
@@ -505,5 +514,198 @@ describe("createApp", () => {
     } finally {
       fs.rmSync(tmpStatic, { recursive: true, force: true });
     }
+  });
+
+  it("supports :owner/:repo routes, 409 ambiguity on legacy routes, owner filtering, and org token redaction", async () => {
+    const orgSecret = "ghp_org_secret_never_leak_987";
+    const mergeSpy = vi.fn().mockResolvedValue({
+      data: { merged: true, sha: "m1", message: "Merged" },
+    });
+    const fakeRest = {
+      pulls: {
+        merge: mergeSpy,
+        update: vi.fn().mockRejectedValue(
+          Object.assign(new Error(`Failed with ${orgSecret}`), { status: 422 }),
+        ),
+      },
+    } as unknown as Octokit;
+
+    const config: AppConfig = {
+      ghToken: "ghp_default_tok",
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: { "acme-org": orgSecret },
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      orbitApiUrl: "http://127.0.0.1:7681",
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+    const syncService = new GitHubSyncService({ config, repo });
+    vi.spyOn(syncService, "syncRepo").mockResolvedValue();
+    const actionsService = new GitHubActionsService({
+      config,
+      repo,
+      syncService,
+      restClientFactory: () => fakeRest,
+    });
+    const orbitBridge = new OrbitBridge({ config, repo });
+    const app = createApp({ config, repo, syncService, actionsService, orbitBridge });
+
+    for (const owner of ["octocat", "acme-org"]) {
+      repo.upsertRepoSnapshot({
+        name: "shared-repo",
+        owner,
+        description: `${owner} repo`,
+        url: `https://github.com/${owner}/shared-repo`,
+        isPrivate: false,
+        primaryLanguage: "TypeScript",
+        topics: [],
+        defaultBranch: "main",
+        defaultBranchSha: "sha0",
+        defaultBranchCi: "SUCCESS",
+        allowedMergeMethods: ["squash"],
+        pushedAt: "2026-01-10T00:00:00.000Z",
+        updatedAt: "2026-01-10T00:00:00.000Z",
+        pullRequests: [
+          {
+            number: 1,
+            title: `Bump dep (${owner})`,
+            body: "",
+            url: `https://github.com/${owner}/shared-repo/pull/1`,
+            author: "dependabot[bot]",
+            isBot: true,
+            isDependabot: true,
+            isDraft: false,
+            headRefName: "dependabot/npm/vite",
+            headSha: "s1",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "NONE",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [],
+            commentsCount: 0,
+            additions: 1,
+            deletions: 1,
+            changedFiles: 1,
+            createdAt: "2026-01-09T00:00:00.000Z",
+            updatedAt: "2026-01-10T00:00:00.000Z",
+          },
+        ],
+        issues: [],
+        releases: [],
+      });
+    }
+
+    // Legacy route is ambiguous -> 409
+    expect((await app.request("/api/repos/shared-repo")).status).toBe(409);
+
+    // Canonical :owner/:repo routes succeed
+    const acmeDetail = await app.request("/api/repos/acme-org/shared-repo");
+    expect(acmeDetail.status).toBe(200);
+    expect(((await acmeDetail.json()) as { repo: { fullName: string } }).repo.fullName).toBe(
+      "acme-org/shared-repo",
+    );
+
+    const patchRes = await app.request("/api/repos/acme-org/shared-repo/settings", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pinned: true }),
+    });
+    expect(patchRes.status).toBe(200);
+
+    // Owner filtering & owners list
+    const queueRes = await app.request("/api/queue?owner=acme-org");
+    expect(queueRes.status).toBe(200);
+    const queueBody = (await queueRes.json()) as {
+      owners: string[];
+      dependabotPrs: Array<{ repoOwner: string }>;
+    };
+    expect(queueBody.owners).toEqual(["acme-org", "octocat"]);
+    expect(queueBody.dependabotPrs.map((p) => p.repoOwner)).toEqual(["acme-org"]);
+
+    const reposRes = await app.request("/api/repos?owner=octocat");
+    expect(reposRes.status).toBe(200);
+    const reposBody = (await reposRes.json()) as {
+      owners: string[];
+      repos: Array<{ fullName: string }>;
+    };
+    expect(reposBody.owners).toEqual(["acme-org", "octocat"]);
+    expect(reposBody.repos.map((r) => r.fullName)).toEqual(["octocat/shared-repo"]);
+
+    // Org token redaction in upstream errors
+    const errRes = await app.request("/api/repos/acme-org/shared-repo/prs/1/close", {
+      method: "POST",
+    });
+    expect(errRes.status).toBe(422);
+    const errJson = (await errRes.json()) as { error: string };
+    expect(errJson.error).not.toContain(orgSecret);
+    expect(errJson.error).toContain("[REDACTED]");
+
+    // Bulk merge with mixed owners and an ambiguous item without owner
+    const bulkRes = await app.request("/api/dependabot/bulk-merge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          { repo: "shared-repo", number: 1 },
+          { owner: "octocat", repo: "shared-repo", number: 1 },
+          { owner: "acme-org", repo: "shared-repo", number: 1 },
+        ],
+      }),
+    });
+    expect(bulkRes.status).toBe(200);
+    const bulkJson = (await bulkRes.json()) as {
+      results: Array<{ owner?: string; repo: string; ok: boolean }>;
+    };
+    expect(bulkJson.results).toEqual([
+      expect.objectContaining({ repo: "shared-repo", ok: false }),
+      expect.objectContaining({ owner: "octocat", repo: "shared-repo", ok: true }),
+      expect.objectContaining({ owner: "acme-org", repo: "shared-repo", ok: true }),
+    ]);
+    expect(mergeSpy).toHaveBeenCalledTimes(2);
+
+    // POST /api/orbit/dispatch honors explicit owner
+    const dispatchSpy = vi.spyOn(orbitBridge, "dispatch").mockResolvedValue({
+      dispatch: {
+        id: 1,
+        repoName: "shared-repo",
+        repoOwner: "acme-org",
+        targetType: "pr",
+        targetNumber: 1,
+        action: "review_pr",
+        prompt: "/review PR #1",
+        cloned: false,
+        status: "sent",
+        error: null,
+        orbitUrl: null,
+        createdAt: "2026-01-10T00:00:00.000Z",
+      },
+      cloned: false,
+      orbitUrl: null,
+    });
+    const dispatchRes = await app.request("/api/orbit/dispatch", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        owner: "acme-org",
+        repo: "shared-repo",
+        action: "review_pr",
+        targetType: "pr",
+        targetNumber: 1,
+      }),
+    });
+    expect(dispatchRes.status).toBe(200);
+    expect(dispatchSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ owner: "acme-org", repo: "shared-repo" }),
+      "acme-org",
+    );
   });
 });

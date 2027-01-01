@@ -6,12 +6,12 @@ import { openDatabase } from "../src/db/database.js";
 import { GhorbitRepository } from "../src/db/repository.js";
 import { GitHubSyncService } from "../src/services/github-sync.js";
 
-function makeRepoNode(name: string) {
+function makeRepoNode(name: string, owner = "octocat") {
   return {
     name,
-    owner: { login: "octocat" },
+    owner: { login: owner },
     description: "Test repo",
-    url: `https://github.com/octocat/${name}`,
+    url: `https://github.com/${owner}/${name}`,
     isPrivate: false,
     primaryLanguage: { name: "TypeScript" },
     repositoryTopics: { nodes: [] },
@@ -45,6 +45,8 @@ describe("GitHubSyncService", () => {
   it("nests repositories under viewer and persists paginated results", async () => {
     const config: AppConfig = {
       ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -127,6 +129,8 @@ describe("GitHubSyncService", () => {
   it("continues with partial data when only statusCheckRollup is forbidden", async () => {
     const config: AppConfig = {
       ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -198,6 +202,8 @@ describe("GitHubSyncService", () => {
   it("continues with partial data when nested statusCheckRollup context nodes are forbidden", async () => {
     const config: AppConfig = {
       ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -317,6 +323,8 @@ describe("GitHubSyncService", () => {
   it("fails sync on non-statusCheckRollup GraphQL forbidden errors", async () => {
     const config: AppConfig = {
       ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -364,6 +372,297 @@ describe("GitHubSyncService", () => {
     await service.syncAll();
 
     expect(repo.countRepos()).toBe(0);
-    expect(service.getStatus().lastError).toBe("Forbidden");
+    expect(service.getStatus().lastError).toContain("Forbidden");
+  });
+
+  it("syncs viewer and org targets with per-owner tokens via factories", async () => {
+    const config: AppConfig = {
+      ghToken: "ghp_viewer_tok",
+      ghOrgs: ["acme-org", "octocat"],
+      ghOrgTokens: { "acme-org": "ghp_acme_tok" },
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    const viewerGql = vi.fn().mockResolvedValue({
+      viewer: {
+        login: "octocat",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [makeRepoNode("shared-repo", "octocat")],
+        },
+      },
+      rateLimit: { remaining: 4900, resetAt: "2026-12-01T01:00:00.000Z", cost: 1 },
+    });
+    const acmeGql = vi.fn().mockResolvedValue({
+      repositoryOwner: {
+        login: "acme-org",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [makeRepoNode("shared-repo", "acme-org")],
+        },
+      },
+      rateLimit: { remaining: 4800, resetAt: "2026-12-01T02:00:00.000Z", cost: 1 },
+    });
+
+    const viewerRest = {
+      repos: { getContent: vi.fn().mockRejectedValue({ status: 404 }) },
+    } as unknown as Octokit;
+    const acmeRest = {
+      repos: { getContent: vi.fn().mockRejectedValue({ status: 404 }) },
+    } as unknown as Octokit;
+
+    const graphqlClientFactory = vi.fn((token: string) =>
+      token === "ghp_acme_tok" ? acmeGql : viewerGql,
+    );
+    const restClientFactory = vi.fn((token: string) =>
+      token === "ghp_acme_tok" ? acmeRest : viewerRest,
+    );
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      graphqlClientFactory,
+      restClientFactory,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    await service.syncAll();
+
+    // octocat was already synced via viewer so repositoryOwner was skipped for octocat.
+    expect(viewerGql).toHaveBeenCalledTimes(1);
+    expect(acmeGql).toHaveBeenCalledTimes(1);
+    expect(repo.countRepos()).toBe(2);
+    expect(repo.listOwners()).toEqual(["acme-org", "octocat"]);
+    expect(service.getStatus().rateLimitRemaining).toBe(4800);
+    expect(service.getStatus().rateLimitResetAt).toBe("2026-12-01T02:00:00.000Z");
+
+    // syncRepo routes to the matching owner's client.
+    acmeGql.mockResolvedValueOnce({
+      repository: makeRepoNode("shared-repo", "acme-org"),
+    });
+    await service.syncRepo("shared-repo", "acme-org");
+    expect(acmeGql).toHaveBeenCalledTimes(2);
+    expect(viewerGql).toHaveBeenCalledTimes(1);
+  });
+
+  it("supports GH_TOKEN + GH_ORGS shared token and GH_OWNER org-only sync", async () => {
+    const sharedConfig: AppConfig = {
+      ghToken: "ghp_shared_tok",
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: {},
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db1 = openDatabase(":memory:");
+    dbs.push(db1);
+    const repo1 = new GhorbitRepository(db1);
+    const sharedGql = vi
+      .fn()
+      .mockResolvedValueOnce({
+        viewer: {
+          login: "octocat",
+          repositories: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [makeRepoNode("viewer-app", "octocat")],
+          },
+        },
+      })
+      .mockResolvedValueOnce({
+        repositoryOwner: {
+          login: "acme-org",
+          repositories: {
+            pageInfo: { hasNextPage: false, endCursor: null },
+            nodes: [makeRepoNode("org-app", "acme-org")],
+          },
+        },
+      });
+    const fakeRest = {
+      repos: { getContent: vi.fn().mockRejectedValue({ status: 404 }) },
+    } as unknown as Octokit;
+
+    const sharedService = new GitHubSyncService({
+      config: sharedConfig,
+      repo: repo1,
+      graphqlClient: sharedGql,
+      restClient: fakeRest,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await sharedService.syncAll();
+    expect(sharedGql).toHaveBeenCalledTimes(2);
+    expect(repo1.countRepos()).toBe(2);
+
+    // GH_OWNER org-only skips viewer query
+    const orgOnlyConfig: AppConfig = {
+      ghOwner: "acme-org",
+      ghOrgs: [],
+      ghOrgTokens: { "acme-org": "ghp_acme_only" },
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+    const db2 = openDatabase(":memory:");
+    dbs.push(db2);
+    const repo2 = new GhorbitRepository(db2);
+    const orgOnlyGql = vi.fn().mockResolvedValueOnce({
+      repositoryOwner: {
+        login: "acme-org",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [makeRepoNode("only-org-app", "acme-org")],
+        },
+      },
+    });
+    const orgOnlyService = new GitHubSyncService({
+      config: orgOnlyConfig,
+      repo: repo2,
+      graphqlClientFactory: () => orgOnlyGql,
+      restClientFactory: () => fakeRest,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+    await orgOnlyService.syncAll();
+    expect(orgOnlyGql).toHaveBeenCalledTimes(1);
+    expect(orgOnlyGql.mock.calls[0]?.[0]).toContain("repositoryOwner");
+    expect(repo2.getRepoByFullName("acme-org", "only-org-app")).not.toBeNull();
+  });
+
+  it("preserves cached repos of failed orgs, prunes succeeded owners, and redacts org tokens", async () => {
+    const orgSecret = "ghp_secret_acme_org_token_999";
+    const config: AppConfig = {
+      ghToken: "ghp_viewer_tok",
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: { "acme-org": orgSecret },
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    // Seed stale viewer repo and cached acme-org repo
+    repo.upsertRepoSnapshot({
+      name: "stale-viewer-repo",
+      owner: "octocat",
+      description: null,
+      url: "https://github.com/octocat/stale-viewer-repo",
+      isPrivate: false,
+      primaryLanguage: null,
+      topics: [],
+      defaultBranch: "main",
+      defaultBranchSha: "s1",
+      defaultBranchCi: "NONE",
+      allowedMergeMethods: ["squash"],
+      pushedAt: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      pullRequests: [],
+      issues: [],
+      releases: [],
+    });
+    repo.upsertRepoSnapshot({
+      name: "cached-acme-repo",
+      owner: "acme-org",
+      description: null,
+      url: "https://github.com/acme-org/cached-acme-repo",
+      isPrivate: false,
+      primaryLanguage: null,
+      topics: [],
+      defaultBranch: "main",
+      defaultBranchSha: "s2",
+      defaultBranchCi: "NONE",
+      allowedMergeMethods: ["squash"],
+      pushedAt: null,
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      pullRequests: [],
+      issues: [],
+      releases: [],
+    });
+
+    const viewerGql = vi.fn().mockResolvedValue({
+      viewer: {
+        login: "octocat",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [makeRepoNode("kept-viewer-repo", "octocat")],
+        },
+      },
+    });
+    const acmeGql = vi.fn().mockRejectedValue(new Error(`Bad credentials ${orgSecret}`));
+    const fakeRest = {
+      repos: { getContent: vi.fn().mockRejectedValue({ status: 404 }) },
+    } as unknown as Octokit;
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      graphqlClientFactory: (token) => (token === orgSecret ? acmeGql : viewerGql),
+      restClientFactory: () => fakeRest,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    await service.syncAll();
+
+    // Viewer succeeded -> stale viewer repo pruned, kept viewer repo stored
+    expect(repo.getRepoByFullName("octocat", "stale-viewer-repo")).toBeNull();
+    expect(repo.getRepoByFullName("octocat", "kept-viewer-repo")).not.toBeNull();
+    // acme-org failed -> cached acme-org repo preserved!
+    expect(repo.getRepoByFullName("acme-org", "cached-acme-repo")).not.toBeNull();
+
+    const status = service.getStatus();
+    expect(status.lastError).toContain("[REDACTED]");
+    expect(status.lastError).not.toContain(orgSecret);
+    expect(status.lastSuccessAt).not.toBeNull();
+  });
+
+  it("throws 503 when syncRepo targets an owner without a configured token", async () => {
+    const config: AppConfig = {
+      ghOrgs: ["acme-org"],
+      ghOrgTokens: { "acme-org": "ghp_acme_token" },
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    await expect(service.syncRepo("repo", "unconfigured-org")).rejects.toMatchObject({
+      status: 503,
+    });
   });
 });

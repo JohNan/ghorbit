@@ -15,13 +15,14 @@ import {
   OrbitDispatchRequestSchema,
   PublishReleaseRequestSchema,
   RepoNameSchema,
+  RepoOwnerSchema,
   RepoSettingsPatchSchema,
   SnoozeRequestSchema,
   UnsnoozeRequestSchema,
   UpdateGroupRequestSchema,
   WorkflowFileSchema,
 } from "@ghorbit/shared";
-import type { AppConfig } from "./config.js";
+import { type AppConfig, collectConfigSecrets } from "./config.js";
 import type { GhorbitRepository, LiveOrbitState } from "./db/repository.js";
 import {
   bearerAuthMiddleware,
@@ -71,7 +72,15 @@ function parseRepoName(raw: string): string {
   return result.data;
 }
 
-function parseWorkflowFile(raw: string): string {
+function parseRepoOwner(raw: string): string {
+  const result = RepoOwnerSchema.safeParse(raw);
+  if (!result.success) {
+    throw new HttpError(400, "Invalid repository owner");
+  }
+  return result.data;
+}
+
+function parseWorkflowFile(raw: string | undefined): string {
   const result = WorkflowFileSchema.safeParse(raw);
   if (!result.success) {
     throw new HttpError(400, "Invalid workflow filename");
@@ -86,8 +95,8 @@ function parseGroupId(raw: string): string {
   return raw;
 }
 
-function parsePositiveInt(raw: string, label: string): number {
-  if (!/^\d+$/.test(raw)) {
+function parsePositiveInt(raw: string | undefined, label: string): number {
+  if (!raw || !/^\d+$/.test(raw)) {
     throw new HttpError(400, `Invalid ${label}`);
   }
   const value = Number(raw);
@@ -192,14 +201,17 @@ export function createApp(deps: AppDependencies): Hono {
   const { config, repo, syncService, actionsService, orbitBridge } = deps;
   const app = new Hono();
 
-  const secrets = [config.ghToken, config.orbitAuthToken, config.ghorbitAuthToken];
+  const secrets = collectConfigSecrets(config);
 
   const getLiveOrbitState = (): LiveOrbitState => ({
     orbitSessions: orbitBridge.getSessionsMap(),
     orbitEnabled: orbitBridge.isEnabled(),
     orbitConnected: orbitBridge.isConnected(),
     orbitPublicUrl: orbitBridge.buildOrbitPublicUrl(""),
-    localWorkspaceExists: (repoName: string) => orbitBridge.workspaceExists(repoName),
+    localWorkspaceExists: (repoName: string, owner?: string) =>
+      orbitBridge.workspaceExists(repoName, owner),
+    resolveOrbitSession: (owner: string, repoName: string) =>
+      orbitBridge.getSessionForRepo(owner, repoName),
   });
 
   app.use("*", securityHeadersMiddleware());
@@ -255,6 +267,7 @@ export function createApp(deps: AppDependencies): Hono {
 
   app.get("/api/queue", (c) => {
     const groupId = c.req.query("groupId");
+    const owner = c.req.query("owner");
     const visibility = parseVisibility(c.req.query("visibility"));
     const search = c.req.query("search");
     const includeSnoozed = c.req.query("includeSnoozed") === "true";
@@ -262,6 +275,7 @@ export function createApp(deps: AppDependencies): Hono {
     const response = repo.getActionQueue(
       {
         group: groupId,
+        owner,
         visibility,
         search,
         includeSnoozed,
@@ -276,6 +290,7 @@ export function createApp(deps: AppDependencies): Hono {
 
   app.get("/api/repos", (c) => {
     const groupId = c.req.query("groupId");
+    const owner = c.req.query("owner");
     const visibility = parseVisibility(c.req.query("visibility"));
     const search = c.req.query("search");
     const includeMuted = c.req.query("includeMuted") === "true";
@@ -284,6 +299,7 @@ export function createApp(deps: AppDependencies): Hono {
     const repos = repo.listRepos(
       {
         group: groupId,
+        owner,
         visibility,
         search,
         includeMuted,
@@ -295,20 +311,26 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({
       repos,
       groups,
+      owners: repo.listOwners(),
       orbitEnabled: live.orbitEnabled,
       orbitConnected: live.orbitConnected,
       orbitPublicUrl: live.orbitPublicUrl,
     });
   });
 
-  app.get("/api/repos/:repo", (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
-    const detail = repo.getRepoDetail(repoName, getLiveOrbitState());
+  const handleGetRepo = (c: Context, repoName: string, owner?: string) => {
+    const detail = repo.getRepoDetail(repoName, getLiveOrbitState(), owner);
     if (!detail) {
-      throw new HttpError(404, `Repository '${repoName}' not found`);
+      const label = owner ? `${owner}/${repoName}` : repoName;
+      throw new HttpError(404, `Repository '${label}' not found`);
     }
     return c.json(detail);
-  });
+  };
+
+  app.get("/api/repos/:owner/:repo", (c) =>
+    handleGetRepo(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.get("/api/repos/:repo", (c) => handleGetRepo(c, parseRepoName(c.req.param("repo"))));
 
   app.get("/api/groups", (c) => {
     return c.json({ groups: repo.listGroups() });
@@ -333,16 +355,27 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ ok: true });
   });
 
-  app.patch("/api/repos/:repo/settings", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleUpdateRepoSettings = async (c: Context, repoName: string, owner?: string) => {
     const body = RepoSettingsPatchSchema.parse(await readJsonBody(c));
-    repo.updateRepoSettings(repoName, body);
-    const detail = repo.getRepoDetail(repoName, getLiveOrbitState());
+    repo.updateRepoSettings(repoName, body, owner);
+    const detail = repo.getRepoDetail(repoName, getLiveOrbitState(), owner);
     if (!detail) {
-      throw new HttpError(404, `Repository '${repoName}' not found`);
+      const label = owner ? `${owner}/${repoName}` : repoName;
+      throw new HttpError(404, `Repository '${label}' not found`);
     }
     return c.json({ repo: detail.repo });
-  });
+  };
+
+  app.patch("/api/repos/:owner/:repo/settings", (c) =>
+    handleUpdateRepoSettings(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.patch("/api/repos/:repo/settings", (c) =>
+    handleUpdateRepoSettings(c, parseRepoName(c.req.param("repo"))),
+  );
 
   app.post("/api/sync", async (c) => {
     if (!syncService.isConfigured()) {
@@ -352,59 +385,97 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ ok: true, sync: syncService.getStatus() });
   });
 
-  app.post("/api/sync/:repo", async (c) => {
+  const handleSyncRepo = async (c: Context, repoName: string, owner?: string) => {
     if (!syncService.isConfigured()) {
       throw new HttpError(503, "GitHub token is not configured");
     }
-    const repoName = parseRepoName(c.req.param("repo"));
-    await syncService.syncRepo(repoName);
+    await syncService.syncRepo(repoName, owner);
     return c.json({ ok: true, sync: syncService.getStatus() });
-  });
+  };
 
-  app.post("/api/repos/:repo/prs/:number/merge", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  app.post("/api/sync/:owner/:repo", (c) =>
+    handleSyncRepo(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/sync/:repo", (c) => handleSyncRepo(c, parseRepoName(c.req.param("repo"))));
+
+  const handleMergePr = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
     const body = MergePrRequestSchema.parse(await readOptionalJsonBody(c));
-    const result = await actionsService.mergePr(repoName, prNumber, body);
+    const result = await actionsService.mergePr(repoName, prNumber, body, { owner });
     return c.json(result);
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/merge", (c) =>
+    handleMergePr(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/prs/:number/merge", (c) =>
+    handleMergePr(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/prs/:number/update-branch", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleUpdatePrBranch = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
-    const result = await actionsService.updatePrBranch(repoName, prNumber);
+    const result = await actionsService.updatePrBranch(repoName, prNumber, owner);
     return c.json({ ok: true, message: result.message });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/update-branch", (c) =>
+    handleUpdatePrBranch(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.post("/api/repos/:repo/prs/:number/update-branch", (c) =>
+    handleUpdatePrBranch(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/prs/:number/rerun-ci", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleRerunCi = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
-    const result = await actionsService.rerunFailedCi(repoName, prNumber);
+    const result = await actionsService.rerunFailedCi(repoName, prNumber, owner);
     return c.json({ ok: true, rerunCount: result.rerunCount });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/rerun-ci", (c) =>
+    handleRerunCi(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/prs/:number/rerun-ci", (c) =>
+    handleRerunCi(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/prs/:number/close", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleClosePr = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
-    await actionsService.closePr(repoName, prNumber);
+    await actionsService.closePr(repoName, prNumber, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/close", (c) =>
+    handleClosePr(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/prs/:number/close", (c) =>
+    handleClosePr(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/prs/:number/comment", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleCommentPr = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
     const body = CommentRequestSchema.parse(await readJsonBody(c));
-    await actionsService.commentPr(repoName, prNumber, body.body);
+    await actionsService.commentPr(repoName, prNumber, body.body, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/comment", (c) =>
+    handleCommentPr(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/prs/:number/comment", (c) =>
+    handleCommentPr(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/prs/:number/approve", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleApprovePr = async (c: Context, repoName: string, owner?: string) => {
     const prNumber = parsePositiveInt(c.req.param("number"), "PR number");
     const parsed = ApprovePrRequestSchema.parse(await readOptionalJsonBody(c));
-    await actionsService.approvePr(repoName, prNumber, parsed.body);
+    await actionsService.approvePr(repoName, prNumber, parsed.body, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/prs/:number/approve", (c) =>
+    handleApprovePr(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/prs/:number/approve", (c) =>
+    handleApprovePr(c, parseRepoName(c.req.param("repo"))),
+  );
 
   app.post("/api/dependabot/bulk-merge", async (c) => {
     const body = BulkMergeDependabotRequestSchema.parse(await readJsonBody(c));
@@ -412,65 +483,129 @@ export function createApp(deps: AppDependencies): Hono {
     return c.json({ results });
   });
 
-  app.post("/api/repos/:repo/issues/:number/close", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleCloseIssue = async (c: Context, repoName: string, owner?: string) => {
     const issueNumber = parsePositiveInt(c.req.param("number"), "issue number");
-    await actionsService.closeIssue(repoName, issueNumber);
+    await actionsService.closeIssue(repoName, issueNumber, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/issues/:number/close", (c) =>
+    handleCloseIssue(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/issues/:number/close", (c) =>
+    handleCloseIssue(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/issues/:number/reopen", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleReopenIssue = async (c: Context, repoName: string, owner?: string) => {
     const issueNumber = parsePositiveInt(c.req.param("number"), "issue number");
-    await actionsService.reopenIssue(repoName, issueNumber);
+    await actionsService.reopenIssue(repoName, issueNumber, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/issues/:number/reopen", (c) =>
+    handleReopenIssue(c, parseRepoName(c.req.param("repo")), parseRepoOwner(c.req.param("owner"))),
+  );
+  app.post("/api/repos/:repo/issues/:number/reopen", (c) =>
+    handleReopenIssue(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/issues/:number/comment", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleCommentIssue = async (c: Context, repoName: string, owner?: string) => {
     const issueNumber = parsePositiveInt(c.req.param("number"), "issue number");
     const body = CommentRequestSchema.parse(await readJsonBody(c));
-    await actionsService.commentIssue(repoName, issueNumber, body.body);
+    await actionsService.commentIssue(repoName, issueNumber, body.body, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/issues/:number/comment", (c) =>
+    handleCommentIssue(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.post("/api/repos/:repo/issues/:number/comment", (c) =>
+    handleCommentIssue(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.put("/api/repos/:repo/issues/:number/labels", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleSetIssueLabels = async (c: Context, repoName: string, owner?: string) => {
     const issueNumber = parsePositiveInt(c.req.param("number"), "issue number");
     const body = IssueLabelsRequestSchema.parse(await readJsonBody(c));
-    await actionsService.setIssueLabels(repoName, issueNumber, body.labels);
+    await actionsService.setIssueLabels(repoName, issueNumber, body.labels, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.put("/api/repos/:owner/:repo/issues/:number/labels", (c) =>
+    handleSetIssueLabels(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.put("/api/repos/:repo/issues/:number/labels", (c) =>
+    handleSetIssueLabels(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.patch("/api/repos/:repo/releases/:id", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleUpdateRelease = async (c: Context, repoName: string, owner?: string) => {
     const releaseId = parsePositiveInt(c.req.param("id"), "release ID");
     const body = PublishReleaseRequestSchema.parse(await readJsonBody(c));
-    const release = await actionsService.updateOrPublishRelease(repoName, releaseId, body);
+    const release = await actionsService.updateOrPublishRelease(repoName, releaseId, body, owner);
     return c.json({ ok: true, release });
-  });
+  };
+  app.patch("/api/repos/:owner/:repo/releases/:id", (c) =>
+    handleUpdateRelease(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.patch("/api/repos/:repo/releases/:id", (c) =>
+    handleUpdateRelease(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/releases", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleCreateRelease = async (c: Context, repoName: string, owner?: string) => {
     const body = CreateReleaseRequestSchema.parse(await readJsonBody(c));
-    const release = await actionsService.createRelease(repoName, body);
+    const release = await actionsService.createRelease(repoName, body, owner);
     return c.json({ ok: true, release }, 201);
-  });
+  };
+  app.post("/api/repos/:owner/:repo/releases", (c) =>
+    handleCreateRelease(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.post("/api/repos/:repo/releases", (c) =>
+    handleCreateRelease(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.post("/api/repos/:repo/workflows/:file/dispatch", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleDispatchWorkflow = async (c: Context, repoName: string, owner?: string) => {
     const fileName = parseWorkflowFile(c.req.param("file"));
     const body = DispatchWorkflowRequestSchema.parse(await readOptionalJsonBody(c));
-    await actionsService.dispatchWorkflow(repoName, fileName, body);
+    await actionsService.dispatchWorkflow(repoName, fileName, body, owner);
     return c.json({ ok: true });
-  });
+  };
+  app.post("/api/repos/:owner/:repo/workflows/:file/dispatch", (c) =>
+    handleDispatchWorkflow(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.post("/api/repos/:repo/workflows/:file/dispatch", (c) =>
+    handleDispatchWorkflow(c, parseRepoName(c.req.param("repo"))),
+  );
 
-  app.get("/api/repos/:repo/workflows/:file/runs", async (c) => {
-    const repoName = parseRepoName(c.req.param("repo"));
+  const handleListWorkflowRuns = async (c: Context, repoName: string, owner?: string) => {
     const fileName = parseWorkflowFile(c.req.param("file"));
-    const runs = await actionsService.listWorkflowRuns(repoName, fileName);
+    const runs = await actionsService.listWorkflowRuns(repoName, fileName, owner);
     return c.json({ runs });
-  });
+  };
+  app.get("/api/repos/:owner/:repo/workflows/:file/runs", (c) =>
+    handleListWorkflowRuns(
+      c,
+      parseRepoName(c.req.param("repo")),
+      parseRepoOwner(c.req.param("owner")),
+    ),
+  );
+  app.get("/api/repos/:repo/workflows/:file/runs", (c) =>
+    handleListWorkflowRuns(c, parseRepoName(c.req.param("repo"))),
+  );
 
   app.get("/api/orbit/sessions", (c) => {
     return c.json({
@@ -491,8 +626,10 @@ export function createApp(deps: AppDependencies): Hono {
       throw new HttpError(503, "Orbit integration is disabled (ORBIT_API_URL not set)");
     }
     const body = OrbitDispatchRequestSchema.parse(await readJsonBody(c));
-    const stored = repo.getRepoByName(body.repo);
-    const owner = stored?.owner ?? syncService.getOwner() ?? config.ghOwner;
+    const stored = body.owner
+      ? repo.getRepoByFullName(body.owner, body.repo)
+      : repo.getRepoByName(body.repo);
+    const owner = stored?.owner ?? body.owner ?? syncService.getOwner() ?? config.ghOwner;
     if (!owner) {
       throw new HttpError(404, `Repository '${body.repo}' not found and GH_OWNER not resolved`);
     }

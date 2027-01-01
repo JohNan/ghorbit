@@ -1,6 +1,7 @@
 import { graphql as defaultGraphql } from "@octokit/graphql";
 import { Octokit } from "@octokit/rest";
 import {
+  buildRepoFullName,
   type CiCheck,
   type CiState,
   type CommitSummary,
@@ -9,11 +10,17 @@ import {
   type Label,
   type MergeableState,
   type MergeMethod,
+  parseRepoFullName,
   type ReleaseWorkflow,
   type ReviewDecision,
   WORKFLOW_FILE_REGEX,
 } from "@ghorbit/shared";
-import type { AppConfig } from "../config.js";
+import {
+  type AppConfig,
+  collectConfigSecrets,
+  hasAnyGitHubToken,
+  resolveGitHubToken,
+} from "../config.js";
 import type {
   GhorbitRepository,
   RepoSnapshot,
@@ -21,7 +28,7 @@ import type {
   RepoSnapshotPr,
   RepoSnapshotRelease,
 } from "../db/repository.js";
-import { redactSecrets } from "../middleware/security.js";
+import { HttpError, redactSecrets } from "../middleware/security.js";
 import {
   isCandidateReleaseWorkflow,
   parseReleaseWorkflowYaml,
@@ -182,6 +189,35 @@ query ListOwnedRepos($cursor: String) {
 }
 `;
 
+const LIST_OWNER_REPOS_QUERY = `
+query ListOwnerRepos($login: String!, $cursor: String) {
+  repositoryOwner(login: $login) {
+    login
+    repositories(
+      first: 8
+      ownerAffiliations: OWNER
+      isFork: false
+      isArchived: false
+      orderBy: { field: PUSHED_AT, direction: DESC }
+      after: $cursor
+    ) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
+      nodes {
+        ${REPO_SELECTION_FIELDS}
+      }
+    }
+  }
+  rateLimit {
+    remaining
+    resetAt
+    cost
+  }
+}
+`;
+
 const SINGLE_REPO_QUERY = `
 query SingleRepo($owner: String!, $name: String!) {
   repository(owner: $owner, name: $name) {
@@ -296,6 +332,17 @@ interface ListReposResponse {
       nodes: Array<GqlRepoNode | null> | null;
     };
   };
+  rateLimit?: { remaining: number; resetAt: string; cost: number } | null;
+}
+
+interface ListOwnerReposResponse {
+  repositoryOwner: {
+    login: string;
+    repositories: {
+      pageInfo: { hasNextPage: boolean; endCursor: string | null };
+      nodes: Array<GqlRepoNode | null> | null;
+    };
+  } | null;
   rateLimit?: { remaining: number; resetAt: string; cost: number } | null;
 }
 
@@ -542,12 +589,18 @@ function selectCompareTag(releases: RepoSnapshotRelease[]): string | null {
   return latest.tagName;
 }
 
+type SyncTarget = { kind: "viewer" } | { kind: "owner"; login: string };
+
 export class GitHubSyncService {
   private readonly config: AppConfig;
   private readonly repo: GhorbitRepository;
   private readonly logger: Logger;
   private readonly graphqlClient: GraphqlClient | null;
   private readonly restClient: Octokit | null;
+  private readonly graphqlClientFactory?: (token: string) => GraphqlClient;
+  private readonly restClientFactory?: (token: string) => Octokit;
+  private readonly graphqlClientsByToken = new Map<string, GraphqlClient>();
+  private readonly restClientsByToken = new Map<string, Octokit>();
   private viewerLogin: string | null;
   private activeSync: Promise<void> | null = null;
   private timer: NodeJS.Timeout | null = null;
@@ -559,33 +612,90 @@ export class GitHubSyncService {
     logger?: Logger;
     graphqlClient?: GraphqlClient;
     restClient?: Octokit;
+    graphqlClientFactory?: (token: string) => GraphqlClient;
+    restClientFactory?: (token: string) => Octokit;
   }) {
     this.config = options.config;
     this.repo = options.repo;
     this.logger = options.logger ?? defaultLogger;
     this.viewerLogin = options.config.ghOwner ?? null;
+    this.graphqlClient = options.graphqlClient ?? null;
+    this.restClient = options.restClient ?? null;
+    this.graphqlClientFactory = options.graphqlClientFactory;
+    this.restClientFactory = options.restClientFactory;
+  }
 
-    if (options.graphqlClient) {
-      this.graphqlClient = options.graphqlClient;
-    } else if (options.config.ghToken) {
-      this.graphqlClient = defaultGraphql.defaults({
-        headers: { authorization: `token ${options.config.ghToken}` },
-      });
-    } else {
-      this.graphqlClient = null;
+  private getGraphqlClientForOwner(owner?: string): GraphqlClient | null {
+    const token = resolveGitHubToken(this.config, owner);
+    if (this.graphqlClientFactory && token) {
+      let cached = this.graphqlClientsByToken.get(token);
+      if (!cached) {
+        cached = this.graphqlClientFactory(token);
+        this.graphqlClientsByToken.set(token, cached);
+      }
+      return cached;
     }
 
-    if (options.restClient) {
-      this.restClient = options.restClient;
-    } else if (options.config.ghToken) {
-      this.restClient = new Octokit({ auth: options.config.ghToken });
-    } else {
-      this.restClient = null;
+    if (
+      this.graphqlClient &&
+      (!token ||
+        token === this.config.ghToken ||
+        Object.keys(this.config.ghOrgTokens ?? {}).length === 0)
+    ) {
+      return this.graphqlClient;
     }
+
+    if (token) {
+      let cached = this.graphqlClientsByToken.get(token);
+      if (!cached) {
+        cached = defaultGraphql.defaults({
+          headers: { authorization: `token ${token}` },
+        });
+        this.graphqlClientsByToken.set(token, cached);
+      }
+      return cached;
+    }
+
+    return this.graphqlClient;
+  }
+
+  private getRestClientForOwner(owner?: string): Octokit | null {
+    const token = resolveGitHubToken(this.config, owner);
+    if (this.restClientFactory && token) {
+      let cached = this.restClientsByToken.get(token);
+      if (!cached) {
+        cached = this.restClientFactory(token);
+        this.restClientsByToken.set(token, cached);
+      }
+      return cached;
+    }
+
+    if (
+      this.restClient &&
+      (!token ||
+        token === this.config.ghToken ||
+        Object.keys(this.config.ghOrgTokens ?? {}).length === 0)
+    ) {
+      return this.restClient;
+    }
+
+    if (token) {
+      let cached = this.restClientsByToken.get(token);
+      if (!cached) {
+        cached = new Octokit({ auth: token });
+        this.restClientsByToken.set(token, cached);
+      }
+      return cached;
+    }
+
+    return this.restClient;
   }
 
   public isConfigured(): boolean {
-    return this.graphqlClient !== null && this.restClient !== null;
+    return (
+      hasAnyGitHubToken(this.config) ||
+      (this.graphqlClient !== null && this.restClient !== null)
+    );
   }
 
   public isRunning(): boolean {
@@ -597,21 +707,17 @@ export class GitHubSyncService {
   }
 
   public getOwner(): string | null {
-    return this.viewerLogin ?? this.config.ghOwner ?? null;
+    return this.viewerLogin ?? this.config.ghOwner ?? this.config.ghOrgs[0] ?? null;
   }
 
   private redact(error: unknown): string {
     const raw = error instanceof Error ? error.message : String(error);
-    return redactSecrets(raw, [
-      this.config.ghToken,
-      this.config.orbitAuthToken,
-      this.config.ghorbitAuthToken,
-    ]);
+    return redactSecrets(raw, collectConfigSecrets(this.config));
   }
 
   public start(): void {
     if (!this.isConfigured()) {
-      this.logger.warn("GH_TOKEN not configured; GitHub sync disabled");
+      this.logger.warn("No GitHub token configured; GitHub sync disabled");
       return;
     }
     if (this.timer) {
@@ -632,7 +738,7 @@ export class GitHubSyncService {
   }
 
   public async syncAll(): Promise<void> {
-    if (!this.isConfigured() || !this.graphqlClient) {
+    if (!this.isConfigured()) {
       return;
     }
     if (this.activeSync) {
@@ -649,14 +755,12 @@ export class GitHubSyncService {
   }
 
   private async queryGraphql<T>(
+    client: GraphqlClient,
     query: string,
     variables: Record<string, unknown>,
   ): Promise<T> {
-    if (!this.graphqlClient) {
-      throw new Error("GitHub GraphQL client is not configured");
-    }
     try {
-      return (await this.graphqlClient(query, variables)) as T;
+      return (await client(query, variables)) as T;
     } catch (error) {
       const partial = extractRecoverablePartialData<T>(error);
       if (partial !== null) {
@@ -673,79 +777,188 @@ export class GitHubSyncService {
   }
 
   private async runFullSync(): Promise<void> {
-    if (!this.graphqlClient) {
-      return;
-    }
-
     const startedAtMs = Date.now();
     const startedAt = new Date(startedAtMs).toISOString();
-    let cursor: string | null = null;
-    let hasNextPage = true;
-    const snapshots: RepoSnapshot[] = [];
+
+    const targets: SyncTarget[] = [];
+    const queuedOwners = new Set<string>();
+    if (this.config.ghOwner) {
+      targets.push({ kind: "owner", login: this.config.ghOwner });
+      queuedOwners.add(this.config.ghOwner.toLowerCase());
+    } else if (this.config.ghToken || this.graphqlClient) {
+      targets.push({ kind: "viewer" });
+    }
+    for (const org of this.config.ghOrgs ?? []) {
+      const lower = org.toLowerCase();
+      if (queuedOwners.has(lower)) {
+        continue;
+      }
+      queuedOwners.add(lower);
+      targets.push({ kind: "owner", login: org });
+    }
+    for (const orgKey of Object.keys(this.config.ghOrgTokens ?? {})) {
+      const lower = orgKey.toLowerCase();
+      if (queuedOwners.has(lower)) {
+        continue;
+      }
+      queuedOwners.add(lower);
+      targets.push({ kind: "owner", login: orgKey });
+    }
+
+    const snapshotsByKey = new Map<string, RepoSnapshot>();
+    const syncedOwners = new Set<string>();
+    const succeededOwners = new Set<string>();
+    const listingErrors: string[] = [];
+    const repoErrors: string[] = [];
+    let upsertErrors = 0;
+    let targetsSucceeded = 0;
     let rateLimitRemaining: number | null = null;
     let rateLimitResetAt: string | null = null;
-    const repoErrors: string[] = [];
+
+    const trackRateLimit = (
+      rateLimit: { remaining: number; resetAt: string; cost: number } | null | undefined,
+    ) => {
+      if (!rateLimit) {
+        return;
+      }
+      if (rateLimitRemaining === null || rateLimit.remaining < rateLimitRemaining) {
+        rateLimitRemaining = rateLimit.remaining;
+        rateLimitResetAt = rateLimit.resetAt;
+      }
+    };
 
     try {
-      while (hasNextPage) {
-        const response: ListReposResponse = await this.queryGraphql<ListReposResponse>(
-          LIST_REPOS_QUERY,
-          { cursor },
-        );
-
-        if (!this.viewerLogin && response.viewer.login) {
-          this.viewerLogin = response.viewer.login;
+      for (const target of targets) {
+        if (target.kind === "owner" && syncedOwners.has(target.login.toLowerCase())) {
+          continue;
         }
 
-        if (response.rateLimit) {
-          rateLimitRemaining = response.rateLimit.remaining;
-          rateLimitResetAt = response.rateLimit.resetAt;
-        }
-
-        for (const node of response.viewer.repositories.nodes ?? []) {
-          if (!node) {
-            continue;
+        const label = target.kind === "viewer" ? "viewer" : target.login;
+        try {
+          const client =
+            target.kind === "viewer"
+              ? this.getGraphqlClientForOwner()
+              : this.getGraphqlClientForOwner(target.login);
+          if (!client) {
+            throw new Error(`GitHub token is not configured for '${label}'`);
           }
-          snapshots.push(mapRepoNode(node));
-        }
 
-        hasNextPage = response.viewer.repositories.pageInfo.hasNextPage;
-        cursor = response.viewer.repositories.pageInfo.endCursor;
-        if (hasNextPage && !cursor) {
-          break;
+          let cursor: string | null = null;
+          let hasNextPage = true;
+          const targetSnapshots: RepoSnapshot[] = [];
+          let resolvedOwnerLogin: string | null =
+            target.kind === "owner" ? target.login : null;
+
+          while (hasNextPage) {
+            if (target.kind === "viewer") {
+              const response: ListReposResponse = await this.queryGraphql<ListReposResponse>(
+                client,
+                LIST_REPOS_QUERY,
+                { cursor },
+              );
+              if (response.viewer.login) {
+                this.viewerLogin = response.viewer.login;
+                resolvedOwnerLogin = response.viewer.login;
+              }
+              trackRateLimit(response.rateLimit);
+              for (const node of response.viewer.repositories.nodes ?? []) {
+                if (node) {
+                  targetSnapshots.push(mapRepoNode(node));
+                }
+              }
+              hasNextPage = response.viewer.repositories.pageInfo.hasNextPage;
+              cursor = response.viewer.repositories.pageInfo.endCursor;
+            } else {
+              const response: ListOwnerReposResponse =
+                await this.queryGraphql<ListOwnerReposResponse>(
+                  client,
+                  LIST_OWNER_REPOS_QUERY,
+                  { login: target.login, cursor },
+                );
+              if (!response.repositoryOwner) {
+                throw new Error(
+                  `GitHub owner '${target.login}' not found or not accessible`,
+                );
+              }
+              if (response.repositoryOwner.login) {
+                resolvedOwnerLogin = response.repositoryOwner.login;
+              }
+              trackRateLimit(response.rateLimit);
+              for (const node of response.repositoryOwner.repositories.nodes ?? []) {
+                if (node) {
+                  targetSnapshots.push(mapRepoNode(node));
+                }
+              }
+              hasNextPage = response.repositoryOwner.repositories.pageInfo.hasNextPage;
+              cursor = response.repositoryOwner.repositories.pageInfo.endCursor;
+            }
+
+            if (hasNextPage && !cursor) {
+              break;
+            }
+          }
+
+          for (const snapshot of targetSnapshots) {
+            const key = buildRepoFullName(snapshot.owner, snapshot.name).toLowerCase();
+            snapshotsByKey.set(key, snapshot);
+          }
+
+          if (target.kind === "owner") {
+            syncedOwners.add(target.login.toLowerCase());
+            succeededOwners.add(target.login.toLowerCase());
+          }
+          if (resolvedOwnerLogin) {
+            syncedOwners.add(resolvedOwnerLogin.toLowerCase());
+            succeededOwners.add(resolvedOwnerLogin.toLowerCase());
+          }
+          targetsSucceeded += 1;
+        } catch (error) {
+          const message = `${label}: ${this.redact(error)}`;
+          listingErrors.push(message);
+          repoErrors.push(message);
+          this.logger.warn(`Failed to list repos for ${message}`);
         }
       }
 
+      const snapshots = Array.from(snapshotsByKey.values());
       for (const snapshot of snapshots) {
+        const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
         try {
           this.repo.upsertRepoSnapshot(snapshot);
         } catch (error) {
-          const message = `${snapshot.name}: ${this.redact(error)}`;
+          upsertErrors += 1;
+          const message = `${fullName}: ${this.redact(error)}`;
           repoErrors.push(message);
           this.logger.warn(`Failed to upsert ${message}`);
         }
       }
 
-      if (repoErrors.length === 0) {
-        this.repo.pruneMissingRepos(snapshots.map((s) => s.name));
+      const activeFullNames = snapshots.map((s) => buildRepoFullName(s.owner, s.name));
+      if (listingErrors.length === 0 && upsertErrors === 0) {
+        this.repo.pruneMissingRepos(activeFullNames);
+      } else if (succeededOwners.size > 0 && upsertErrors === 0) {
+        this.repo.pruneMissingRepos(activeFullNames, succeededOwners);
       }
 
       for (const snapshot of snapshots) {
+        const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
         try {
           await this.enrichRepo(snapshot);
         } catch (error) {
-          const message = `${snapshot.name}: ${this.redact(error)}`;
+          const message = `${fullName}: ${this.redact(error)}`;
           repoErrors.push(message);
           this.logger.warn(`Failed to enrich ${message}`);
         }
       }
 
+      const status: "success" | "partial" | "error" =
+        repoErrors.length === 0 ? "success" : targetsSucceeded > 0 ? "partial" : "error";
       const finishedAtMs = Date.now();
       this.repo.recordSyncRun({
         startedAt,
         finishedAt: new Date(finishedAtMs).toISOString(),
         durationMs: finishedAtMs - startedAtMs,
-        status: repoErrors.length > 0 ? "partial" : "success",
+        status,
         error: repoErrors.length > 0 ? repoErrors.slice(0, 5).join("; ") : null,
         reposSynced: snapshots.length,
         rateLimitRemaining,
@@ -761,26 +974,34 @@ export class GitHubSyncService {
         durationMs: finishedAtMs - startedAtMs,
         status: "error",
         error: message,
-        reposSynced: snapshots.length,
+        reposSynced: snapshotsByKey.size,
         rateLimitRemaining,
         rateLimitResetAt,
       });
     }
   }
 
-  public async syncRepo(repoName: string): Promise<void> {
-    if (!this.graphqlClient) {
+  public async syncRepo(repoName: string, owner?: string): Promise<void> {
+    if (!this.isConfigured()) {
       return;
     }
-    const stored = this.repo.getRepoByName(repoName);
-    const owner = stored?.owner ?? this.getOwner();
-    if (!owner) {
+    const stored = this.repo.resolveRepo(repoName, owner);
+    const parsedFromFull =
+      !stored && !owner && repoName.includes("/") ? parseRepoFullName(repoName) : null;
+    const targetOwner = stored?.owner ?? owner ?? parsedFromFull?.owner ?? this.getOwner();
+    const targetName = stored?.name ?? parsedFromFull?.name ?? repoName;
+    if (!targetOwner) {
       return;
     }
 
-    const response = await this.queryGraphql<SingleRepoResponse>(SINGLE_REPO_QUERY, {
-      owner,
-      name: repoName,
+    const client = this.getGraphqlClientForOwner(targetOwner);
+    if (!client) {
+      throw new HttpError(503, `GitHub token is not configured for owner '${targetOwner}'`);
+    }
+
+    const response = await this.queryGraphql<SingleRepoResponse>(client, SINGLE_REPO_QUERY, {
+      owner: targetOwner,
+      name: targetName,
     });
 
     if (!response.repository) {
@@ -793,26 +1014,23 @@ export class GitHubSyncService {
   }
 
   private async enrichRepo(snapshot: RepoSnapshot): Promise<void> {
-    if (!this.restClient) {
-      return;
-    }
-
-    await this.enrichCompare(snapshot);
-    await this.enrichWorkflows(snapshot);
-  }
-
-  private async enrichCompare(snapshot: RepoSnapshot): Promise<void> {
-    const rest = this.restClient;
+    const rest = this.getRestClientForOwner(snapshot.owner);
     if (!rest) {
       return;
     }
 
+    await this.enrichCompare(snapshot, rest);
+    await this.enrichWorkflows(snapshot, rest);
+  }
+
+  private async enrichCompare(snapshot: RepoSnapshot, rest: Octokit): Promise<void> {
+    const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
     const compareTag = selectCompareTag(snapshot.releases);
-    const cache = this.repo.getRepoCompareCache(snapshot.name);
+    const cache = this.repo.getRepoCompareCache(fullName);
 
     if (!compareTag) {
       if ((cache?.unreleasedCommitCount ?? 0) !== 0 || cache?.baseRef !== null) {
-        this.repo.updateRepoEnrichment(snapshot.name, {
+        this.repo.updateRepoEnrichment(fullName, {
           unreleasedCommitCount: 0,
           unreleasedCommits: [],
           compareEtag: null,
@@ -868,7 +1086,7 @@ export class GitHubSyncService {
           ? response.headers.etag
           : cache?.etag ?? null;
 
-      this.repo.updateRepoEnrichment(snapshot.name, {
+      this.repo.updateRepoEnrichment(fullName, {
         unreleasedCommitCount: response.data.ahead_by,
         unreleasedCommits: commits,
         compareEtag: etag,
@@ -878,14 +1096,14 @@ export class GitHubSyncService {
     } catch (error) {
       const status = extractErrorStatus(error);
       if (status === 304) {
-        this.repo.updateRepoEnrichment(snapshot.name, {
+        this.repo.updateRepoEnrichment(fullName, {
           comparedBaseRef: compareTag,
           comparedHeadSha: snapshot.defaultBranchSha,
         });
         return;
       }
       if (status === 404) {
-        this.repo.updateRepoEnrichment(snapshot.name, {
+        this.repo.updateRepoEnrichment(fullName, {
           unreleasedCommitCount: 0,
           unreleasedCommits: [],
           compareEtag: null,
@@ -898,13 +1116,9 @@ export class GitHubSyncService {
     }
   }
 
-  private async enrichWorkflows(snapshot: RepoSnapshot): Promise<void> {
-    const rest = this.restClient;
-    if (!rest) {
-      return;
-    }
-
-    const cache = this.repo.getRepoWorkflowsCache(snapshot.name);
+  private async enrichWorkflows(snapshot: RepoSnapshot, rest: Octokit): Promise<void> {
+    const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
+    const cache = this.repo.getRepoWorkflowsCache(fullName);
     if (
       cache &&
       snapshot.defaultBranchSha !== null &&
@@ -922,7 +1136,7 @@ export class GitHubSyncService {
         ref: snapshot.defaultBranch,
       });
       if (!Array.isArray(response.data)) {
-        this.repo.updateRepoEnrichment(snapshot.name, {
+        this.repo.updateRepoEnrichment(fullName, {
           workflows: [],
           workflowsSha: snapshot.defaultBranchSha,
         });
@@ -938,7 +1152,7 @@ export class GitHubSyncService {
         }));
     } catch (error) {
       if (extractErrorStatus(error) === 404) {
-        this.repo.updateRepoEnrichment(snapshot.name, {
+        this.repo.updateRepoEnrichment(fullName, {
           workflows: [],
           workflowsSha: snapshot.defaultBranchSha,
         });
@@ -990,12 +1204,12 @@ export class GitHubSyncService {
           continue;
         }
         this.logger.warn(
-          `Skipping workflow ${snapshot.name}/${file.name}: ${this.redact(error)}`,
+          `Skipping workflow ${fullName}/${file.name}: ${this.redact(error)}`,
         );
       }
     }
 
-    this.repo.updateRepoEnrichment(snapshot.name, {
+    this.repo.updateRepoEnrichment(fullName, {
       workflows,
       workflowsSha: snapshot.defaultBranchSha,
     });

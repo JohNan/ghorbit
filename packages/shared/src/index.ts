@@ -1,8 +1,16 @@
 import { z } from "zod";
 
+export const REPO_OWNER_REGEX = /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/;
 export const REPO_NAME_REGEX = /^[A-Za-z0-9._-]+$/;
 export const WORKFLOW_FILE_REGEX = /^[A-Za-z0-9._-]+\.(ya?ml)$/;
 export const GROUP_ID_REGEX = /^[a-z0-9][a-z0-9_-]{0,47}$/;
+
+export const RepoOwnerSchema = z
+  .string()
+  .min(1)
+  .max(100)
+  .regex(REPO_OWNER_REGEX, "Invalid repository owner")
+  .refine((val) => val !== "." && val !== "..", "Invalid repository owner");
 
 export const RepoNameSchema = z
   .string()
@@ -295,6 +303,7 @@ export const ActionQueueResponseSchema = z.object({
   openIssues: z.array(IssueSchema),
   dependabotPrs: z.array(PullRequestSchema),
   groups: z.array(RepoGroupSchema),
+  owners: z.array(z.string()).default([]),
   counts: ActionQueueCountsSchema,
   syncStatus: SyncStatusSchema,
   orbitEnabled: z.boolean(),
@@ -335,6 +344,7 @@ export type OrbitDispatchAction = z.infer<typeof OrbitDispatchActionSchema>;
 
 export const OrbitDispatchRecordSchema = z.object({
   id: z.number(),
+  repoOwner: z.string().nullable().optional(),
   repoName: z.string(),
   targetType: z.string().nullable(),
   targetNumber: z.number().nullable(),
@@ -360,6 +370,7 @@ export const BulkMergeDependabotRequestSchema = z.object({
   items: z
     .array(
       z.object({
+        owner: RepoOwnerSchema.optional(),
         repo: RepoNameSchema,
         number: z.number().int().positive(),
         method: MergeMethodSchema.optional(),
@@ -371,6 +382,7 @@ export const BulkMergeDependabotRequestSchema = z.object({
 export type BulkMergeDependabotRequest = z.infer<typeof BulkMergeDependabotRequestSchema>;
 
 export const BulkMergeResultItemSchema = z.object({
+  owner: z.string().optional(),
   repo: z.string(),
   number: z.number(),
   ok: z.boolean(),
@@ -417,6 +429,7 @@ export const DispatchWorkflowRequestSchema = z.object({
 export type DispatchWorkflowRequest = z.infer<typeof DispatchWorkflowRequestSchema>;
 
 export const OrbitDispatchRequestSchema = z.object({
+  owner: RepoOwnerSchema.optional(),
   repo: RepoNameSchema,
   action: OrbitDispatchActionSchema,
   targetType: z.enum(["pr", "issue", "release"]).optional(),
@@ -479,16 +492,38 @@ export const UpdateGroupRequestSchema = z.object({
 });
 export type UpdateGroupRequest = z.infer<typeof UpdateGroupRequestSchema>;
 
-export function buildPrTargetKey(repoName: string, prNumber: number): string {
-  return `${repoName}#pr-${prNumber}`;
+export function buildRepoFullName(owner: string, name: string): string {
+  return `${owner}/${name}`;
 }
 
-export function buildIssueTargetKey(repoName: string, issueNumber: number): string {
-  return `${repoName}#issue-${issueNumber}`;
+export function parseRepoFullName(fullName: string): { owner: string; name: string } | null {
+  const parts = fullName.split("/");
+  if (parts.length !== 2) return null;
+  const [owner, name] = parts;
+  if (!owner || !name || name === "." || name === "..") return null;
+  if (!RepoOwnerSchema.safeParse(owner).success || !RepoNameSchema.safeParse(name).success) {
+    return null;
+  }
+  return { owner, name };
 }
 
-export function buildReleaseTargetKey(repoName: string): string {
-  return `${repoName}#release`;
+export function buildPrTargetKey(repoName: string, prNumber: number, repoOwner?: string): string {
+  const repoKey = repoOwner ? `${repoOwner}/${repoName}` : repoName;
+  return `${repoKey}#pr-${prNumber}`;
+}
+
+export function buildIssueTargetKey(
+  repoName: string,
+  issueNumber: number,
+  repoOwner?: string,
+): string {
+  const repoKey = repoOwner ? `${repoOwner}/${repoName}` : repoName;
+  return `${repoKey}#issue-${issueNumber}`;
+}
+
+export function buildReleaseTargetKey(repoName: string, repoOwner?: string): string {
+  const repoKey = repoOwner ? `${repoOwner}/${repoName}` : repoName;
+  return `${repoKey}#release`;
 }
 
 export function isBotLogin(login: string): boolean {
