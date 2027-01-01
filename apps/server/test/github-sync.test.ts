@@ -115,6 +115,10 @@ describe("GitHubSyncService", () => {
     expect(firstQuery).toMatch(/viewer\s*\{\s*login\s+repositories\s*\(/);
     expect(firstQuery).toMatch(/repositories\s*\(\s*first:\s*8\b/);
     expect(firstQuery).not.toMatch(/viewer\s*\{\s*login\s*\}\s*repositories\s*\(/);
+    expect(firstQuery).toContain("statusCheckRollup");
+    expect(firstQuery).toContain('HEAD:.github/workflows');
+    expect(firstQuery).not.toContain("CheckRun");
+    expect(firstQuery).not.toContain("contexts(");
 
     expect(service.getOwner()).toBe("octocat");
     expect(repo.countRepos()).toBe(2);
@@ -664,5 +668,175 @@ describe("GitHubSyncService", () => {
     await expect(service.syncRepo("repo", "unconfigured-org")).rejects.toMatchObject({
       status: 503,
     });
+  });
+
+  it("skips REST directory listing and compare calls for empty repos and missing workflowsDir", async () => {
+    const config: AppConfig = {
+      ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    const emptyRepo = {
+      ...makeRepoNode("empty-repo"),
+      defaultBranchRef: null,
+      workflowsDir: null,
+      releases: {
+        nodes: [
+          {
+            databaseId: 1,
+            id: "rel-1",
+            tagName: "v1.0.0",
+            tagCommit: null,
+            name: "v1.0.0",
+            description: null,
+            isDraft: false,
+            isPrerelease: false,
+            url: "https://github.com/octocat/empty-repo/releases/tag/v1.0.0",
+            createdAt: "2026-12-01T00:00:00.000Z",
+            publishedAt: "2026-12-01T00:00:00.000Z",
+            updatedAt: "2026-12-01T00:00:00.000Z",
+          },
+        ],
+      },
+    };
+    const noWfRepo = {
+      ...makeRepoNode("no-wf-repo"),
+      workflowsDir: null,
+    };
+
+    const graphqlClient = vi.fn().mockResolvedValueOnce({
+      viewer: {
+        login: "octocat",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [emptyRepo, noWfRepo],
+        },
+      },
+    });
+    const getContent = vi.fn();
+    const compareCommitsWithBasehead = vi.fn();
+    const restClient = {
+      repos: {
+        getContent,
+        compareCommitsWithBasehead,
+      },
+    } as unknown as Octokit;
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      graphqlClient,
+      restClient,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    await service.syncAll();
+
+    expect(getContent).not.toHaveBeenCalled();
+    expect(compareCommitsWithBasehead).not.toHaveBeenCalled();
+    expect(repo.getRepoWorkflowsCache("octocat/no-wf-repo")?.workflowsSha).toBe("abc1234");
+    expect(repo.getRepoWorkflowsCache("octocat/no-wf-repo")?.workflows).toEqual([]);
+  });
+
+  it("uses GraphQL workflowsDir entries without calling REST directory listing", async () => {
+    const config: AppConfig = {
+      ghToken: "ghp_test_token",
+      ghOrgs: [],
+      ghOrgTokens: {},
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    const wfRepo = {
+      ...makeRepoNode("wf-repo"),
+      workflowsDir: {
+        entries: [
+          { name: "release.yml", type: "blob" },
+          { name: "README.md", type: "blob" },
+          { name: "nested", type: "tree" },
+        ],
+      },
+    };
+
+    const workflowYaml = [
+      "name: Release",
+      "on:",
+      "  workflow_dispatch:",
+      "    inputs:",
+      "      version:",
+      "        description: Version tag",
+      "        required: true",
+      "        type: string",
+    ].join("\n");
+
+    const graphqlClient = vi.fn().mockResolvedValueOnce({
+      viewer: {
+        login: "octocat",
+        repositories: {
+          pageInfo: { hasNextPage: false, endCursor: null },
+          nodes: [wfRepo],
+        },
+      },
+    });
+    const getContent = vi.fn().mockResolvedValueOnce({
+      data: {
+        type: "file",
+        content: Buffer.from(workflowYaml, "utf8").toString("base64"),
+        html_url: "https://github.com/octocat/wf-repo/blob/main/.github/workflows/release.yml",
+      },
+    });
+    const restClient = {
+      repos: {
+        getContent,
+        compareCommitsWithBasehead: vi.fn(),
+      },
+    } as unknown as Octokit;
+
+    const service = new GitHubSyncService({
+      config,
+      repo,
+      graphqlClient,
+      restClient,
+      logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+    });
+
+    await service.syncAll();
+
+    expect(getContent).toHaveBeenCalledTimes(1);
+    expect(getContent).toHaveBeenCalledWith({
+      owner: "octocat",
+      repo: "wf-repo",
+      path: ".github/workflows/release.yml",
+      ref: "main",
+    });
+    const cached = repo.getRepoWorkflowsCache("octocat/wf-repo");
+    expect(cached?.workflowsSha).toBe("abc1234");
+    expect(cached?.workflows).toHaveLength(1);
+    expect(cached?.workflows[0]?.fileName).toBe("release.yml");
+    expect(cached?.workflows[0]?.name).toBe("Release");
+    expect(cached?.workflows[0]?.url).toBe(
+      "https://github.com/octocat/wf-repo/blob/main/.github/workflows/release.yml",
+    );
   });
 });

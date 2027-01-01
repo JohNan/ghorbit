@@ -74,6 +74,14 @@ const REPO_SELECTION_FIELDS = `
       }
     }
   }
+  workflowsDir: object(expression: "HEAD:.github/workflows") {
+    ... on Tree {
+      entries {
+        name
+        type
+      }
+    }
+  }
   pushedAt
   updatedAt
   squashMergeAllowed
@@ -106,21 +114,6 @@ const REPO_SELECTION_FIELDS = `
           commit {
             statusCheckRollup {
               state
-              contexts(first: 30) {
-                nodes {
-                  ... on CheckRun {
-                    name
-                    status
-                    conclusion
-                    detailsUrl
-                  }
-                  ... on StatusContext {
-                    context
-                    state
-                    targetUrl
-                  }
-                }
-              }
             }
           }
         }
@@ -256,6 +249,9 @@ interface GqlRepoNode {
       statusCheckRollup?: { state?: string } | null;
     } | null;
   } | null;
+  workflowsDir?: {
+    entries?: Array<{ name: string; type: string } | null> | null;
+  } | null;
   pushedAt: string | null;
   updatedAt: string;
   squashMergeAllowed: boolean;
@@ -286,7 +282,7 @@ interface GqlRepoNode {
           commit: {
             statusCheckRollup: {
               state: string;
-              contexts: { nodes: Array<GqlStatusContextNode | null> | null };
+              contexts?: { nodes: Array<GqlStatusContextNode | null> | null };
             } | null;
           };
         } | null> | null;
@@ -430,6 +426,28 @@ function extractErrorStatus(error: unknown): number | null {
     return typeof status === "number" ? status : null;
   }
   return null;
+}
+
+interface SyncedRepoSnapshot {
+  snapshot: RepoSnapshot;
+  workflowFileNames?: string[] | null;
+}
+
+function extractWorkflowFileNames(node: GqlRepoNode): string[] | null | undefined {
+  if (node.workflowsDir === undefined) {
+    return undefined;
+  }
+  if (node.workflowsDir === null) {
+    return null;
+  }
+  return (node.workflowsDir.entries ?? [])
+    .filter(
+      (entry): entry is { name: string; type: string } =>
+        entry !== null &&
+        entry.type === "blob" &&
+        WORKFLOW_FILE_REGEX.test(entry.name),
+    )
+    .map((entry) => entry.name);
 }
 
 function mapRepoNode(node: GqlRepoNode): RepoSnapshot {
@@ -805,7 +823,7 @@ export class GitHubSyncService {
       targets.push({ kind: "owner", login: orgKey });
     }
 
-    const snapshotsByKey = new Map<string, RepoSnapshot>();
+    const snapshotsByKey = new Map<string, SyncedRepoSnapshot>();
     const syncedOwners = new Set<string>();
     const succeededOwners = new Set<string>();
     const listingErrors: string[] = [];
@@ -845,7 +863,7 @@ export class GitHubSyncService {
 
           let cursor: string | null = null;
           let hasNextPage = true;
-          const targetSnapshots: RepoSnapshot[] = [];
+          const targetSnapshots: SyncedRepoSnapshot[] = [];
           let resolvedOwnerLogin: string | null =
             target.kind === "owner" ? target.login : null;
 
@@ -863,7 +881,10 @@ export class GitHubSyncService {
               trackRateLimit(response.rateLimit);
               for (const node of response.viewer.repositories.nodes ?? []) {
                 if (node) {
-                  targetSnapshots.push(mapRepoNode(node));
+                  targetSnapshots.push({
+                    snapshot: mapRepoNode(node),
+                    workflowFileNames: extractWorkflowFileNames(node),
+                  });
                 }
               }
               hasNextPage = response.viewer.repositories.pageInfo.hasNextPage;
@@ -886,7 +907,10 @@ export class GitHubSyncService {
               trackRateLimit(response.rateLimit);
               for (const node of response.repositoryOwner.repositories.nodes ?? []) {
                 if (node) {
-                  targetSnapshots.push(mapRepoNode(node));
+                  targetSnapshots.push({
+                    snapshot: mapRepoNode(node),
+                    workflowFileNames: extractWorkflowFileNames(node),
+                  });
                 }
               }
               hasNextPage = response.repositoryOwner.repositories.pageInfo.hasNextPage;
@@ -898,9 +922,9 @@ export class GitHubSyncService {
             }
           }
 
-          for (const snapshot of targetSnapshots) {
-            const key = buildRepoFullName(snapshot.owner, snapshot.name).toLowerCase();
-            snapshotsByKey.set(key, snapshot);
+          for (const entry of targetSnapshots) {
+            const key = buildRepoFullName(entry.snapshot.owner, entry.snapshot.name).toLowerCase();
+            snapshotsByKey.set(key, entry);
           }
 
           if (target.kind === "owner") {
@@ -920,8 +944,8 @@ export class GitHubSyncService {
         }
       }
 
-      const snapshots = Array.from(snapshotsByKey.values());
-      for (const snapshot of snapshots) {
+      const entries = Array.from(snapshotsByKey.values());
+      for (const { snapshot } of entries) {
         const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
         try {
           this.repo.upsertRepoSnapshot(snapshot);
@@ -933,17 +957,19 @@ export class GitHubSyncService {
         }
       }
 
-      const activeFullNames = snapshots.map((s) => buildRepoFullName(s.owner, s.name));
+      const activeFullNames = entries.map(({ snapshot }) =>
+        buildRepoFullName(snapshot.owner, snapshot.name),
+      );
       if (listingErrors.length === 0 && upsertErrors === 0) {
         this.repo.pruneMissingRepos(activeFullNames);
       } else if (succeededOwners.size > 0 && upsertErrors === 0) {
         this.repo.pruneMissingRepos(activeFullNames, succeededOwners);
       }
 
-      for (const snapshot of snapshots) {
+      for (const { snapshot, workflowFileNames } of entries) {
         const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
         try {
-          await this.enrichRepo(snapshot);
+          await this.enrichRepo(snapshot, workflowFileNames);
         } catch (error) {
           const message = `${fullName}: ${this.redact(error)}`;
           repoErrors.push(message);
@@ -960,7 +986,7 @@ export class GitHubSyncService {
         durationMs: finishedAtMs - startedAtMs,
         status,
         error: repoErrors.length > 0 ? repoErrors.slice(0, 5).join("; ") : null,
-        reposSynced: snapshots.length,
+        reposSynced: entries.length,
         rateLimitRemaining,
         rateLimitResetAt,
       });
@@ -1009,18 +1035,22 @@ export class GitHubSyncService {
     }
 
     const snapshot = mapRepoNode(response.repository);
+    const workflowFileNames = extractWorkflowFileNames(response.repository);
     this.repo.upsertRepoSnapshot(snapshot);
-    await this.enrichRepo(snapshot);
+    await this.enrichRepo(snapshot, workflowFileNames);
   }
 
-  private async enrichRepo(snapshot: RepoSnapshot): Promise<void> {
+  private async enrichRepo(
+    snapshot: RepoSnapshot,
+    workflowFileNames?: string[] | null,
+  ): Promise<void> {
     const rest = this.getRestClientForOwner(snapshot.owner);
     if (!rest) {
       return;
     }
 
     await this.enrichCompare(snapshot, rest);
-    await this.enrichWorkflows(snapshot, rest);
+    await this.enrichWorkflows(snapshot, rest, workflowFileNames);
   }
 
   private async enrichCompare(snapshot: RepoSnapshot, rest: Octokit): Promise<void> {
@@ -1028,7 +1058,7 @@ export class GitHubSyncService {
     const compareTag = selectCompareTag(snapshot.releases);
     const cache = this.repo.getRepoCompareCache(fullName);
 
-    if (!compareTag) {
+    if (!compareTag || snapshot.defaultBranchSha === null) {
       if ((cache?.unreleasedCommitCount ?? 0) !== 0 || cache?.baseRef !== null) {
         this.repo.updateRepoEnrichment(fullName, {
           unreleasedCommitCount: 0,
@@ -1116,49 +1146,73 @@ export class GitHubSyncService {
     }
   }
 
-  private async enrichWorkflows(snapshot: RepoSnapshot, rest: Octokit): Promise<void> {
+  private async enrichWorkflows(
+    snapshot: RepoSnapshot,
+    rest: Octokit,
+    workflowFileNames?: string[] | null,
+  ): Promise<void> {
     const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
     const cache = this.repo.getRepoWorkflowsCache(fullName);
-    if (
-      cache &&
-      snapshot.defaultBranchSha !== null &&
-      cache.workflowsSha === snapshot.defaultBranchSha
-    ) {
+    if (snapshot.defaultBranchSha === null) {
+      if (cache && (cache.workflowsSha !== null || cache.workflows.length > 0)) {
+        this.repo.updateRepoEnrichment(fullName, {
+          workflows: [],
+          workflowsSha: null,
+        });
+      }
+      return;
+    }
+    if (cache && cache.workflowsSha === snapshot.defaultBranchSha) {
       return;
     }
 
     let entries: Array<{ name: string; path: string; html_url: string | null; type: string }>;
-    try {
-      const response = await rest.repos.getContent({
-        owner: snapshot.owner,
-        repo: snapshot.name,
-        path: ".github/workflows",
-        ref: snapshot.defaultBranch,
+    if (workflowFileNames === null) {
+      this.repo.updateRepoEnrichment(fullName, {
+        workflows: [],
+        workflowsSha: snapshot.defaultBranchSha,
       });
-      if (!Array.isArray(response.data)) {
-        this.repo.updateRepoEnrichment(fullName, {
-          workflows: [],
-          workflowsSha: snapshot.defaultBranchSha,
+      return;
+    } else if (workflowFileNames !== undefined) {
+      entries = workflowFileNames.map((name) => ({
+        name,
+        path: `.github/workflows/${name}`,
+        html_url: null,
+        type: "file",
+      }));
+    } else {
+      try {
+        const response = await rest.repos.getContent({
+          owner: snapshot.owner,
+          repo: snapshot.name,
+          path: ".github/workflows",
+          ref: snapshot.defaultBranch,
         });
-        return;
+        if (!Array.isArray(response.data)) {
+          this.repo.updateRepoEnrichment(fullName, {
+            workflows: [],
+            workflowsSha: snapshot.defaultBranchSha,
+          });
+          return;
+        }
+        entries = response.data
+          .filter((item) => item.type === "file" && WORKFLOW_FILE_REGEX.test(item.name))
+          .map((item) => ({
+            name: item.name,
+            path: item.path,
+            html_url: item.html_url,
+            type: item.type,
+          }));
+      } catch (error) {
+        if (extractErrorStatus(error) === 404) {
+          this.repo.updateRepoEnrichment(fullName, {
+            workflows: [],
+            workflowsSha: snapshot.defaultBranchSha,
+          });
+          return;
+        }
+        throw error;
       }
-      entries = response.data
-        .filter((item) => item.type === "file" && WORKFLOW_FILE_REGEX.test(item.name))
-        .map((item) => ({
-          name: item.name,
-          path: item.path,
-          html_url: item.html_url,
-          type: item.type,
-        }));
-    } catch (error) {
-      if (extractErrorStatus(error) === 404) {
-        this.repo.updateRepoEnrichment(fullName, {
-          workflows: [],
-          workflowsSha: snapshot.defaultBranchSha,
-        });
-        return;
-      }
-      throw error;
     }
 
     const prioritized = [
@@ -1187,6 +1241,7 @@ export class GitHubSyncService {
           "base64",
         ).toString("utf8");
         const htmlUrl =
+          contentRes.data.html_url ??
           file.html_url ??
           `https://github.com/${snapshot.owner}/${snapshot.name}/blob/${snapshot.defaultBranch}/${file.path}`;
         const parsed = parseReleaseWorkflowYaml(
