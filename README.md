@@ -62,7 +62,7 @@ Prerequisites: [`mise`](https://mise.jdx.dev/) (pins Node.js `24.15.0` and `pnpm
 
 ```bash
 cp .env.example .env
-# Populate GH_TOKEN (and optionally GH_OWNER, GH_ORGS, GH_ORG_TOKENS for multi-org sync, and ORBIT_* variables) in .env
+# Populate GH_TOKEN (and optionally GH_OWNER, GH_ORGS, GH_REPOS, GH_ORG_TOKENS, DETECT_RELEASE_PRS, and ORBIT_* variables) in .env
 
 mise trust
 mise run install

@@ -654,7 +654,9 @@ export function ActionQueueView({
               ? "Edit / Publish Draft"
               : repo.releaseStatus === "prerelease_pending_stable"
                 ? "Promote to Stable"
-                : "Create Release";
+                : repo.releaseStatus === "release_pr_open"
+                  ? "Manual Release"
+                  : "Create Release";
 
           return (
             <div
@@ -770,6 +772,150 @@ export function ActionQueueView({
                   />
                 </div>
               </div>
+
+              {repo.releasePrs.length > 0 && (
+                <div className="divide-y divide-slate-800/80 rounded-lg border border-violet-500/20 bg-[#090d14]">
+                  {repo.releasePrs.map((pr) => {
+                    const prKey = buildPrTargetKey(pr.repoName, pr.number, pr.repoOwner);
+                    const mergeBusyKey = `${prKey}:merge`;
+                    const method = getSelectedMethod(pr);
+                    const isMergingPr = Boolean(busyKeys[mergeBusyKey]);
+                    const isPrBusy = isMergingPr || Boolean(busyKeys[prKey]);
+                    const isPrFailing = pr.ciState === "FAILURE" || pr.ciState === "ERROR";
+                    const canMergeReleasePr =
+                      !pr.isDraft &&
+                      pr.ciState === "SUCCESS" &&
+                      pr.mergeable === "MERGEABLE" &&
+                      pr.reviewDecision !== "CHANGES_REQUESTED";
+
+                    return (
+                      <div
+                        key={prKey}
+                        className="flex flex-col gap-2.5 p-3 lg:flex-row lg:items-center lg:justify-between"
+                      >
+                        <div className="min-w-0 flex-1 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-violet-500/12 px-2 py-0.5 text-[11px] font-medium text-violet-300">
+                              <GitPullRequest className="h-3 w-3 shrink-0" />
+                              <span>{pr.releaseAutomationTool ?? "release-pr"}</span>
+                            </span>
+                            <span className="gho-mono text-xs font-semibold text-violet-300">
+                              #{pr.number}
+                            </span>
+                            <CiBadge state={pr.ciState} compact />
+                            <ReviewBadge decision={pr.reviewDecision} />
+                            {pr.isDraft && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-slate-600 bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-300">
+                                <GitPullRequestDraft className="h-3 w-3" />
+                                <span>Draft</span>
+                              </span>
+                            )}
+                            {pr.mergeable === "CONFLICTING" && (
+                              <span className="inline-flex items-center gap-1 rounded-full border border-rose-500/40 bg-rose-500/12 px-2 py-0.5 text-[11px] font-medium text-rose-200">
+                                <XCircle className="h-3 w-3" />
+                                <span>Conflicts</span>
+                              </span>
+                            )}
+                          </div>
+                          <div>
+                            <GitHubTitleLink href={pr.url} className="text-xs font-medium">
+                              {pr.title}
+                            </GitHubTitleLink>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {canMergeReleasePr && (
+                            <div className="inline-flex overflow-hidden rounded-md border border-emerald-500/40 bg-emerald-600/90">
+                              {pr.repoAllowedMergeMethods.length > 1 && (
+                                <select
+                                  value={method}
+                                  aria-label={`Merge method for ${showOwner ? `${pr.repoOwner}/` : ""}${pr.repoName}#${pr.number}`}
+                                  onChange={(e) =>
+                                    setMergeMethods((prev) => ({
+                                      ...prev,
+                                      [prKey]: e.target.value as MergeMethod,
+                                    }))
+                                  }
+                                  className="border-r border-emerald-500/50 bg-emerald-700/90 px-2 py-1 text-xs font-medium text-white focus:outline-none"
+                                >
+                                  {pr.repoAllowedMergeMethods.map((m) => (
+                                    <option key={m} value={m}>
+                                      {getMergeMethodLabel(m)}
+                                    </option>
+                                  ))}
+                                </select>
+                              )}
+                              <button
+                                type="button"
+                                disabled={isPrBusy}
+                                onClick={() =>
+                                  void withBusy(mergeBusyKey, () =>
+                                    onMergePr(pr.repoOwner, pr.repoName, pr.number, method),
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-white hover:bg-emerald-500 disabled:opacity-50"
+                              >
+                                <GitMerge className="h-3.5 w-3.5" />
+                                <span>{isMergingPr ? "Merging..." : "Merge Release PR"}</span>
+                              </button>
+                            </div>
+                          )}
+
+                          {isPrFailing && (
+                            <ActionButton
+                              disabled={isPrBusy}
+                              tone="amber"
+                              icon={<RefreshCw className="h-3.5 w-3.5" />}
+                              label="Rerun CI"
+                              onClick={() =>
+                                void withBusy(prKey, () =>
+                                  onRerunCi(pr.repoOwner, pr.repoName, pr.number),
+                                )
+                              }
+                            />
+                          )}
+
+                          {!pr.isDraft && pr.mergeable !== "CONFLICTING" && (
+                            <ActionButton
+                              disabled={isPrBusy}
+                              icon={<GitBranch className="h-3.5 w-3.5" />}
+                              label="Update Branch"
+                              onClick={() =>
+                                void withBusy(prKey, () =>
+                                  onUpdateBranch(pr.repoOwner, pr.repoName, pr.number),
+                                )
+                              }
+                            />
+                          )}
+
+                          {orbitEnabled && pr.mergeable === "CONFLICTING" && (
+                            <ActionButton
+                              tone="amber"
+                              icon={<Orbit className="h-3.5 w-3.5" />}
+                              label="Resolve Conflicts"
+                              onClick={() =>
+                                onOpenOrbitModal({
+                                  repoOwner: pr.repoOwner,
+                                  repoName: pr.repoName,
+                                  action: "resolve_conflicts",
+                                  targetType: "pr",
+                                  targetNumber: pr.number,
+                                  targetTitle: pr.title,
+                                  targetUrl: pr.url,
+                                  headRefName: pr.headRefName,
+                                  baseRefName: pr.baseRefName,
+                                  localWorkspaceExists: pr.localWorkspaceExists,
+                                })
+                              }
+                            />
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
               {isExpanded && repo.unreleasedCommits.length > 0 && (
                 <div className="rounded-lg border border-slate-800 bg-[#090d14] p-3">

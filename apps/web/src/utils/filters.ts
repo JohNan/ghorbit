@@ -117,6 +117,8 @@ export function getReleaseStatusMeta(status: ReleaseStatusType, unreleasedCount 
       return { label: "Draft Stable", shortLabel: "Draft", tone: "indigo" };
     case "draft_prerelease":
       return { label: "Draft Pre-release", shortLabel: "Draft pre", tone: "violet" };
+    case "release_pr_open":
+      return { label: "Release PR Open", shortLabel: "Release PR", tone: "violet" };
     case "prerelease_pending_stable":
       return { label: "Pre-release → Stable", shortLabel: "Pre → Stable", tone: "amber" };
     case "unreleased_commits": {
@@ -138,6 +140,7 @@ export function getReleaseStatusMeta(status: ReleaseStatusType, unreleasedCount 
 export function isDependabotGreen(pr: PullRequest): boolean {
   return (
     pr.isDependabot &&
+    !pr.isReleasePr &&
     !pr.isDraft &&
     pr.ciState === "SUCCESS" &&
     pr.mergeable === "MERGEABLE" &&
@@ -246,6 +249,12 @@ export function filterRepos(
       repo.latestPrerelease?.tagName ?? "",
       repo.latestPrerelease?.name ?? "",
       ...repo.draftReleases.map((r) => r.tagName),
+      ...repo.releasePrs.flatMap((p) => [
+        p.title,
+        `#${p.number}`,
+        p.releaseAutomationTool ?? "",
+        p.headRefName,
+      ]),
       ...repo.topics,
     ]
       .join(" ")
@@ -592,10 +601,11 @@ export type ReleaseSortMode = "published" | "name" | "status" | "unreleased";
 const RELEASE_STATUS_RANK: Record<ReleaseStatusType, number> = {
   draft_stable: 1,
   prerelease_pending_stable: 2,
-  draft_prerelease: 3,
-  unreleased_commits: 4,
-  up_to_date: 5,
-  no_releases: 6,
+  release_pr_open: 3,
+  draft_prerelease: 4,
+  unreleased_commits: 5,
+  up_to_date: 6,
+  no_releases: 7,
 };
 
 function getReleaseTimestamp(release: ReleaseRecord | null): number {
@@ -639,6 +649,7 @@ export function filterAndSortRepoReleases(
           repo.releaseStatus === "draft_stable" ||
           repo.releaseStatus === "draft_prerelease" ||
           repo.releaseStatus === "prerelease_pending_stable" ||
+          repo.releaseStatus === "release_pr_open" ||
           repo.releaseStatus === "unreleased_commits"
         );
       case "no_releases":

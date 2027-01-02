@@ -18,6 +18,7 @@ import {
   type OrbitSession,
   parseRepoFullName,
   type PullRequest,
+  type ReleaseAutomationTool,
   type ReleaseRecord,
   type ReleaseStatusType,
   type ReleaseWorkflow,
@@ -52,6 +53,8 @@ export interface RepoSnapshotPr {
   isBot: boolean;
   isDependabot: boolean;
   isDraft: boolean;
+  isReleasePr?: boolean;
+  releaseAutomationTool?: ReleaseAutomationTool | null;
   headRefName: string;
   headSha: string;
   baseRefName: string;
@@ -213,6 +216,8 @@ interface PrRow {
   is_bot: number;
   is_dependabot: number;
   is_draft: number;
+  is_release_pr: number;
+  release_automation_tool: string | null;
   head_ref_name: string;
   head_sha: string;
   base_ref_name: string;
@@ -307,6 +312,7 @@ const RELEASE_STATUS_ACTIONABLE = new Set<ReleaseStatusType>([
   "draft_stable",
   "draft_prerelease",
   "prerelease_pending_stable",
+  "release_pr_open",
   "unreleased_commits",
 ]);
 
@@ -419,6 +425,7 @@ export function computeReleaseStatus(input: {
   latestRelease: ReleaseRecord | null;
   latestPrerelease: ReleaseRecord | null;
   unreleasedCommitCount: number;
+  releasePrs?: ReadonlyArray<unknown>;
 }): ReleaseStatusType {
   if (input.draftReleases.some((release) => !release.isPrerelease)) {
     return "draft_stable";
@@ -436,6 +443,10 @@ export function computeReleaseStatus(input: {
 
   if (input.latestPrerelease && latestPreTime >= latestStableTime) {
     return "prerelease_pending_stable";
+  }
+
+  if ((input.releasePrs?.length ?? 0) > 0) {
+    return "release_pr_open";
   }
 
   if (input.unreleasedCommitCount > 0) {
@@ -496,9 +507,11 @@ function matchesOwner(repoOwner: string, filterOwner?: string): boolean {
 
 export class GhorbitRepository {
   private readonly db: DatabaseSync;
+  private readonly detectReleasePrs: boolean;
 
-  constructor(db: DatabaseSync) {
+  constructor(db: DatabaseSync, options?: { detectReleasePrs?: boolean }) {
     this.db = db;
+    this.detectReleasePrs = options?.detectReleasePrs ?? true;
   }
 
   private withTransaction<T>(fn: () => T): T {
@@ -628,10 +641,11 @@ export class GhorbitRepository {
       const insertPr = this.db.prepare(
         `INSERT INTO pull_requests (
           repo_full_name, number, title, body, url, author, is_bot, is_dependabot, is_draft,
+          is_release_pr, release_automation_tool,
           head_ref_name, head_sha, base_ref_name, mergeable, review_decision, ci_state,
           ci_checks_json, labels_json, comments_count, additions, deletions, changed_files,
           created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       );
       for (const pr of snapshot.pullRequests) {
         insertPr.run(
@@ -644,6 +658,8 @@ export class GhorbitRepository {
           pr.isBot ? 1 : 0,
           pr.isDependabot ? 1 : 0,
           pr.isDraft ? 1 : 0,
+          pr.isReleasePr ? 1 : 0,
+          pr.releaseAutomationTool ?? null,
           pr.headRefName,
           pr.headSha,
           pr.baseRefName,
@@ -710,22 +726,42 @@ export class GhorbitRepository {
     });
   }
 
-  public pruneMissingRepos(activeFullNames: string[], scopedOwners?: Set<string>): number {
+  public pruneMissingRepos(
+    activeFullNames: string[],
+    scopedOwners?: Set<string>,
+    scopedFullNames?: Set<string>,
+    preserveFullNames?: Set<string>,
+  ): number {
     return this.withTransaction(() => {
       const existingRows = this.db
         .prepare("SELECT full_name, owner FROM repos")
         .all() as unknown as Array<{ full_name: string; owner: string }>;
       const activeSet = new Set(activeFullNames.map((name) => name.toLowerCase()));
-      const scopedSet = scopedOwners
+      const scopedOwnerSet = scopedOwners
         ? new Set(Array.from(scopedOwners, (owner) => owner.toLowerCase()))
         : null;
+      const scopedFullNameSet = scopedFullNames
+        ? new Set(Array.from(scopedFullNames, (name) => name.toLowerCase()))
+        : null;
+      const preserveFullNameSet = preserveFullNames
+        ? new Set(Array.from(preserveFullNames, (name) => name.toLowerCase()))
+        : null;
+      const hasScope = scopedOwnerSet !== null || scopedFullNameSet !== null;
       const deleteStmt = this.db.prepare("DELETE FROM repos WHERE full_name = ?");
       let deleted = 0;
       for (const row of existingRows) {
-        if (scopedSet && !scopedSet.has(row.owner.toLowerCase())) {
+        const rowFullNameLower = row.full_name.toLowerCase();
+        if (preserveFullNameSet?.has(rowFullNameLower)) {
           continue;
         }
-        if (!activeSet.has(row.full_name.toLowerCase())) {
+        if (hasScope) {
+          const ownerMatch = scopedOwnerSet?.has(row.owner.toLowerCase()) ?? false;
+          const fullNameMatch = scopedFullNameSet?.has(rowFullNameLower) ?? false;
+          if (!ownerMatch && !fullNameMatch) {
+            continue;
+          }
+        }
+        if (!activeSet.has(rowFullNameLower)) {
           deleteStmt.run(row.full_name);
           deleted += 1;
         }
@@ -958,6 +994,8 @@ export class GhorbitRepository {
     isBot: boolean;
     isDependabot: boolean;
     isDraft: boolean;
+    isReleasePr: boolean;
+    releaseAutomationTool: ReleaseAutomationTool | null;
     ciState: CiState;
     mergeable: MergeableState;
   } | null {
@@ -967,7 +1005,8 @@ export class GhorbitRepository {
     }
     const row = this.db
       .prepare(
-        `SELECT is_bot, is_dependabot, is_draft, ci_state, mergeable
+        `SELECT is_bot, is_dependabot, is_draft, is_release_pr, release_automation_tool,
+                ci_state, mergeable
          FROM pull_requests WHERE repo_full_name = ? AND number = ?`,
       )
       .get(resolved.fullName, prNumber) as
@@ -975,6 +1014,8 @@ export class GhorbitRepository {
           is_bot: number;
           is_dependabot: number;
           is_draft: number;
+          is_release_pr: number;
+          release_automation_tool: string | null;
           ci_state: string;
           mergeable: string;
         }
@@ -982,10 +1023,15 @@ export class GhorbitRepository {
     if (!row) {
       return null;
     }
+    const isReleasePr = this.detectReleasePrs && row.is_release_pr === 1;
     return {
       isBot: row.is_bot === 1,
       isDependabot: row.is_dependabot === 1,
       isDraft: row.is_draft === 1,
+      isReleasePr,
+      releaseAutomationTool: isReleasePr
+        ? (row.release_automation_tool as ReleaseAutomationTool | null)
+        : null,
       ciState: row.ci_state as CiState,
       mergeable: row.mergeable as MergeableState,
     };
@@ -1184,6 +1230,7 @@ export class GhorbitRepository {
     const humanPrCountByRepo = new Map<string, number>();
     const botPrCountByRepo = new Map<string, number>();
     const openIssueCountByRepo = new Map<string, number>();
+    const releasePrsByRepo = new Map<string, PullRequest[]>();
 
     const prs: PullRequest[] = [];
     for (const row of prRows) {
@@ -1199,6 +1246,11 @@ export class GhorbitRepository {
         humanPrCountByRepo.set(repoKey, (humanPrCountByRepo.get(repoKey) ?? 0) + 1);
       }
 
+      const isReleasePr = this.detectReleasePrs && row.is_release_pr === 1;
+      const releaseAutomationTool = isReleasePr
+        ? (row.release_automation_tool as ReleaseAutomationTool | null)
+        : null;
+
       const allowedMethods = parseJsonArray<MergeMethod>(repoRow.allowed_merge_methods_json);
       const safeAllowed: MergeMethod[] =
         allowedMethods.length > 0 ? allowedMethods : ["squash", "merge", "rebase"];
@@ -1210,7 +1262,7 @@ export class GhorbitRepository {
         nowMs,
       );
 
-      prs.push({
+      const mappedPr: PullRequest = {
         repoOwner: repoRow.owner,
         repoName: repoRow.name,
         repoIsPrivate: repoRow.is_private === 1,
@@ -1225,6 +1277,8 @@ export class GhorbitRepository {
         isBot,
         isDependabot: row.is_dependabot === 1,
         isDraft: row.is_draft === 1,
+        isReleasePr,
+        releaseAutomationTool,
         headRefName: row.head_ref_name,
         headSha: row.head_sha,
         baseRefName: row.base_ref_name,
@@ -1245,7 +1299,13 @@ export class GhorbitRepository {
         isUnread: this.isItemUnread(row.updated_at, lastSeenAt),
         orbitSession: this.resolveOrbitSessionForRepo(live, repoRow),
         localWorkspaceExists: live.localWorkspaceExists(repoRow.name, repoRow.owner),
-      });
+      };
+      prs.push(mappedPr);
+      if (isReleasePr) {
+        const list = releasePrsByRepo.get(repoKey) ?? [];
+        list.push(mappedPr);
+        releasePrsByRepo.set(repoKey, list);
+      }
     }
 
     const issues: Issue[] = [];
@@ -1298,16 +1358,19 @@ export class GhorbitRepository {
       const draftReleases = repoReleases.filter((r) => r.isDraft);
       const latestRelease = repoReleases.find((r) => !r.isDraft && !r.isPrerelease) ?? null;
       const latestPrerelease = repoReleases.find((r) => !r.isDraft && r.isPrerelease) ?? null;
+      const repoReleasePrs = releasePrsByRepo.get(repoKey) ?? [];
       const releaseStatus = computeReleaseStatus({
         draftReleases,
         latestRelease,
         latestPrerelease,
         unreleasedCommitCount: row.unreleased_commit_count,
+        releasePrs: repoReleasePrs,
       });
 
       const releaseRemoteUpdatedAt = [
         row.pushed_at ?? row.updated_at,
         ...repoReleases.map((r) => r.updatedAt),
+        ...repoReleasePrs.map((p) => p.updatedAt),
       ].reduce((latest, current) => (Date.parse(current) > Date.parse(latest) ? current : latest));
 
       const snooze = this.evaluateSnooze(
@@ -1347,6 +1410,7 @@ export class GhorbitRepository {
         latestRelease,
         latestPrerelease,
         draftReleases,
+        releasePrs: repoReleasePrs,
         releaseWorkflows: workflowsByRepo.get(repoKey) ?? [],
         orbitSession: this.resolveOrbitSessionForRepo(live, row),
         localWorkspaceExists: live.localWorkspaceExists(row.name, row.owner),
@@ -1452,6 +1516,9 @@ export class GhorbitRepository {
     const dependabotPrs: PullRequest[] = [];
 
     for (const pr of prs) {
+      if (pr.isReleasePr) {
+        continue;
+      }
       const repoKey = buildRepoFullName(pr.repoOwner, pr.repoName).toLowerCase();
       if (!repoAllowed(repoMap.get(repoKey))) {
         continue;
@@ -1498,10 +1565,11 @@ export class GhorbitRepository {
     const releasePriority: Record<ReleaseStatusType, number> = {
       draft_stable: 1,
       prerelease_pending_stable: 2,
-      draft_prerelease: 3,
-      unreleased_commits: 4,
-      up_to_date: 5,
-      no_releases: 6,
+      release_pr_open: 3,
+      draft_prerelease: 4,
+      unreleased_commits: 5,
+      up_to_date: 6,
+      no_releases: 7,
     };
 
     const readyToRelease = repos
@@ -1524,6 +1592,12 @@ export class GhorbitRepository {
             repo.latestRelease?.tagName,
             repo.latestPrerelease?.tagName,
             ...repo.draftReleases.map((r) => r.tagName),
+            ...repo.releasePrs.flatMap((p) => [
+              p.title,
+              `#${p.number}`,
+              p.releaseAutomationTool,
+              p.headRefName,
+            ]),
           ],
           filters.search,
         );

@@ -52,7 +52,9 @@ Organizations may enforce a maximum PAT lifetime cap (e.g., ≤366 days) and req
 | `GH_TOKEN` | Yes (or `GH_ORG_TOKENS`) | *(empty)* | Primary GitHub PAT (fine-grained recommended) | Store only in `.env` (`chmod 600 .env`) |
 | `GH_OWNER` | No | *(auto)* | Primary GitHub user/org login | Auto-detected from `GH_TOKEN` if unset; queries `repositoryOwner(login:)` |
 | `GH_ORGS` | No | *(empty)* | Comma-separated additional org logins | Uses `GH_TOKEN` (for shared/classic PATs), e.g., `your-org,acme-org` |
-| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` PAT map | Automatically adds listed orgs to sync; falls back to `GH_TOKEN` |
+| `GH_REPOS` | No | *(empty)* | Comma-separated explicit `owner/repo` repos | Opt-in collaborator/external repos synced via `GH_TOKEN` or matching org/repo token (e.g., `ext-org/shared-lib,octocat/hello-world`) |
+| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` or `owner/repo=token` PAT map | Automatically adds listed orgs/repos to sync; precedence: repo token → org token → `GH_TOKEN` |
+| `DETECT_RELEASE_PRS` | No | `true` | Detect `release-please` / `changesets` PRs | Surfaces release PRs in Ready to Release / Releases instead of Dependabot/bot PRs (`false` to disable) |
 | `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` | Container always listens on `3000` |
 | `GHORBIT_DATA_DIR` | No | `./data` | Host directory bound to `/data` | Must be writable by UID/GID `1000:1000` |
 | `WORKSPACE_DIR` | No | `~/projects` | Host directory bound to `/workspace` | Match [Orbit](https://johnan.github.io/orbit/)'s workspace root for clone parity |

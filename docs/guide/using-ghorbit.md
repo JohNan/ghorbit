@@ -41,7 +41,11 @@ Actions:
 
 ### 3. Ready to Release
 
-Repositories with actionable release state (drafts, pre-releases awaiting promotion, or unreleased commits on the default branch). Each card can expand its list of unreleased commits with short SHA links, commit subjects, authors, and timestamps.
+Repositories with actionable release state (drafts, pre-releases awaiting promotion, open release-automation PRs, or unreleased commits on the default branch). Each card can expand its list of unreleased commits with short SHA links, commit subjects, authors, and timestamps.
+
+When `DETECT_RELEASE_PRS=true` (the default), ghOrbit automatically detects open `release-please` and `changesets` pull requests and surfaces them here (and in `/releases` with status `release_pr_open`) rather than burying them under Dependabot / Bot PRs. Release PRs are explicitly excluded from Dependabot bulk merge and expose direct actions:
+- **Merge** (choosing an allowed merge method), **Rerun Failed CI**, **Resolve Conflicts** (when [Orbit](https://johnan.github.io/orbit/) is enabled and conflicting), or **Update Branch** directly from the release card.
+- Set `DETECT_RELEASE_PRS=false` in `.env` to opt out and treat those PRs as regular bot/PR entries.
 
 Actions:
 - **Edit / Publish Draft**, **Promote to Stable**, or **Create Release** — Opens the Release Drawer on the **Release Editor** tab.
@@ -100,6 +104,7 @@ The `/releases` view gives a sortable, filterable table (and mobile card list) a
 | `draft_stable` | Draft Stable | Unpublished draft release targeting stable |
 | `draft_prerelease` | Draft Pre-release | Unpublished draft release marked as pre-release |
 | `prerelease_pending_stable` | Pre-release → Stable | Latest published release is a pre-release awaiting promotion to stable |
+| `release_pr_open` | Release PR Open | Open `release-please` or `changesets` pull request detected (when `DETECT_RELEASE_PRS=true`) |
 | `unreleased_commits` | Unreleased Commits (+N) | Commits pushed to the default branch after the latest release tag |
 | `up_to_date` | Up to date | Default branch matches the latest published release |
 | `no_releases` | No releases | No GitHub releases exist for the repository yet |

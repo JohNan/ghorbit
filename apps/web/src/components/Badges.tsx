@@ -9,6 +9,7 @@ import {
   AlertCircle,
   CheckCircle2,
   Clock,
+  GitPullRequest,
   Globe,
   Lock,
   MinusCircle,
@@ -128,9 +129,11 @@ export function ReleaseStatusBadge({
   const Icon =
     status === "draft_stable" || status === "draft_prerelease"
       ? Tag
-      : status === "prerelease_pending_stable" || status === "unreleased_commits"
-        ? Rocket
-        : CheckCircle2;
+      : status === "release_pr_open"
+        ? GitPullRequest
+        : status === "prerelease_pending_stable" || status === "unreleased_commits"
+          ? Rocket
+          : CheckCircle2;
 
   return (
     <span

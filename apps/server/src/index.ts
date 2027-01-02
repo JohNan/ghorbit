@@ -12,7 +12,7 @@ function main(): void {
   const config = loadConfig();
   const dbPath = path.join(config.dataDir, "ghorbit.sqlite");
   const db = openDatabase(dbPath);
-  const repo = new GhorbitRepository(db);
+  const repo = new GhorbitRepository(db, { detectReleasePrs: config.detectReleasePrs });
 
   const syncService = new GitHubSyncService({ config, repo });
   const actionsService = new GitHubActionsService({ config, repo, syncService });

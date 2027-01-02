@@ -48,6 +48,7 @@ function isActionable(repo: RepoSummary): boolean {
     repo.releaseStatus === "draft_stable" ||
     repo.releaseStatus === "draft_prerelease" ||
     repo.releaseStatus === "prerelease_pending_stable" ||
+    repo.releaseStatus === "release_pr_open" ||
     repo.releaseStatus === "unreleased_commits"
   );
 }
@@ -622,6 +623,23 @@ function LatestReleaseCell({
             : `Draft: ${repo.draftReleases[0]!.tagName}`}
         </button>
       )}
+
+      {repo.releasePrs.map((pr) => (
+        <span
+          key={pr.number}
+          className="gho-mono inline-flex items-center rounded-full border border-violet-500/30 bg-violet-500/12 px-2 py-0.5 text-[10px] font-medium text-violet-300"
+        >
+          <GitHubTitleLink
+            href={pr.url}
+            colorClassName="text-violet-300"
+            iconClassName="h-2.5 w-2.5"
+          >
+            {pr.releaseAutomationTool
+              ? `Release PR #${pr.number} · ${pr.releaseAutomationTool}`
+              : `Release PR #${pr.number}`}
+          </GitHubTitleLink>
+        </span>
+      ))}
     </div>
   );
 }

@@ -59,10 +59,14 @@ export const ReviewDecisionSchema = z.enum([
 ]);
 export type ReviewDecision = z.infer<typeof ReviewDecisionSchema>;
 
+export const ReleaseAutomationToolSchema = z.enum(["release-please", "changesets"]);
+export type ReleaseAutomationTool = z.infer<typeof ReleaseAutomationToolSchema>;
+
 export const ReleaseStatusTypeSchema = z.enum([
   "draft_stable",
   "draft_prerelease",
   "prerelease_pending_stable",
+  "release_pr_open",
   "unreleased_commits",
   "up_to_date",
   "no_releases",
@@ -185,6 +189,8 @@ export const PullRequestSchema = z.object({
   author: z.string(),
   isBot: z.boolean(),
   isDependabot: z.boolean(),
+  isReleasePr: z.boolean().default(false),
+  releaseAutomationTool: ReleaseAutomationToolSchema.nullable().default(null),
   isDraft: z.boolean(),
   headRefName: z.string(),
   headSha: z.string(),
@@ -261,6 +267,7 @@ export const RepoSummarySchema = z.object({
   latestRelease: ReleaseRecordSchema.nullable(),
   latestPrerelease: ReleaseRecordSchema.nullable(),
   draftReleases: z.array(ReleaseRecordSchema),
+  releasePrs: z.array(PullRequestSchema).default([]),
   releaseWorkflows: z.array(ReleaseWorkflowSchema),
   orbitSession: OrbitSessionSchema.nullable(),
   localWorkspaceExists: z.boolean(),
@@ -527,7 +534,7 @@ export function buildReleaseTargetKey(repoName: string, repoOwner?: string): str
 }
 
 export function isBotLogin(login: string): boolean {
-  const normalized = login.toLowerCase();
+  const normalized = login.trim().toLowerCase();
   return (
     normalized === "dependabot" ||
     normalized === "app/dependabot" ||
@@ -535,6 +542,12 @@ export function isBotLogin(login: string): boolean {
     normalized === "renovate" ||
     normalized === "app/renovate" ||
     normalized === "renovate[bot]" ||
+    normalized === "github-actions" ||
+    normalized === "app/github-actions" ||
+    normalized === "release-please" ||
+    normalized === "app/release-please" ||
+    normalized === "changeset-bot" ||
+    normalized === "app/changeset-bot" ||
     normalized.endsWith("[bot]")
   );
 }
@@ -546,4 +559,36 @@ export function isDependabotLogin(login: string): boolean {
     normalized === "app/dependabot" ||
     normalized === "dependabot[bot]"
   );
+}
+
+export function detectReleaseAutomationPr(input: {
+  author: string;
+  headRefName: string;
+  title: string;
+  labels: ReadonlyArray<{ name: string }>;
+}): ReleaseAutomationTool | null {
+  const authorLower = input.author.trim().toLowerCase();
+  const branchLower = input.headRefName.trim().toLowerCase();
+  const titleTrimmed = input.title.trim();
+  const labelNames = input.labels.map((label) => label.name.trim().toLowerCase());
+
+  if (
+    authorLower === "release-please" ||
+    authorLower === "app/release-please" ||
+    authorLower === "release-please[bot]" ||
+    branchLower.startsWith("release-please--") ||
+    branchLower.startsWith("release-please/") ||
+    labelNames.includes("autorelease: pending")
+  ) {
+    return "release-please";
+  }
+
+  if (
+    branchLower.startsWith("changeset-release/") ||
+    (isBotLogin(authorLower) && /^version packages(?:\b|\s|\(|$)/i.test(titleTrimmed))
+  ) {
+    return "changesets";
+  }
+
+  return null;
 }

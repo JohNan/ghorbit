@@ -5,6 +5,7 @@ import {
   type CiCheck,
   type CiState,
   type CommitSummary,
+  detectReleaseAutomationPr,
   isBotLogin,
   isDependabotLogin,
   type Label,
@@ -18,6 +19,7 @@ import {
 import {
   type AppConfig,
   collectConfigSecrets,
+  type ConfiguredRepoRef,
   hasAnyGitHubToken,
   resolveGitHubToken,
 } from "../config.js";
@@ -450,7 +452,7 @@ function extractWorkflowFileNames(node: GqlRepoNode): string[] | null | undefine
     .map((entry) => entry.name);
 }
 
-function mapRepoNode(node: GqlRepoNode): RepoSnapshot {
+function mapRepoNode(node: GqlRepoNode, detectReleasePrs: boolean = true): RepoSnapshot {
   const allowedMergeMethods: MergeMethod[] = [];
   if (node.squashMergeAllowed) {
     allowedMergeMethods.push("squash");
@@ -497,6 +499,15 @@ function mapRepoNode(node: GqlRepoNode): RepoSnapshot {
         .filter((label): label is Label => label !== null)
         .map((label) => ({ name: label.name, color: label.color }));
 
+      const releaseAutomationTool = detectReleasePrs
+        ? detectReleaseAutomationPr({
+            author,
+            headRefName: pr.headRefName,
+            title: pr.title,
+            labels,
+          })
+        : null;
+
       return {
         number: pr.number,
         title: pr.title,
@@ -506,6 +517,8 @@ function mapRepoNode(node: GqlRepoNode): RepoSnapshot {
         isBot: isBotLogin(author),
         isDependabot: isDependabotLogin(author),
         isDraft: pr.isDraft,
+        isReleasePr: releaseAutomationTool !== null,
+        releaseAutomationTool,
         headRefName: pr.headRefName,
         headSha: pr.headRefOid,
         baseRefName: pr.baseRefName,
@@ -643,8 +656,8 @@ export class GitHubSyncService {
     this.restClientFactory = options.restClientFactory;
   }
 
-  private getGraphqlClientForOwner(owner?: string): GraphqlClient | null {
-    const token = resolveGitHubToken(this.config, owner);
+  private getGraphqlClientForOwner(owner?: string, repoName?: string): GraphqlClient | null {
+    const token = resolveGitHubToken(this.config, owner, repoName);
     if (this.graphqlClientFactory && token) {
       let cached = this.graphqlClientsByToken.get(token);
       if (!cached) {
@@ -654,11 +667,12 @@ export class GitHubSyncService {
       return cached;
     }
 
+    const hasScopedTokens =
+      Object.keys(this.config.ghOrgTokens ?? {}).length > 0 ||
+      Object.keys(this.config.ghRepoTokens ?? {}).length > 0;
     if (
       this.graphqlClient &&
-      (!token ||
-        token === this.config.ghToken ||
-        Object.keys(this.config.ghOrgTokens ?? {}).length === 0)
+      (!token || token === this.config.ghToken || !hasScopedTokens)
     ) {
       return this.graphqlClient;
     }
@@ -677,8 +691,8 @@ export class GitHubSyncService {
     return this.graphqlClient;
   }
 
-  private getRestClientForOwner(owner?: string): Octokit | null {
-    const token = resolveGitHubToken(this.config, owner);
+  private getRestClientForOwner(owner?: string, repoName?: string): Octokit | null {
+    const token = resolveGitHubToken(this.config, owner, repoName);
     if (this.restClientFactory && token) {
       let cached = this.restClientsByToken.get(token);
       if (!cached) {
@@ -688,11 +702,12 @@ export class GitHubSyncService {
       return cached;
     }
 
+    const hasScopedTokens =
+      Object.keys(this.config.ghOrgTokens ?? {}).length > 0 ||
+      Object.keys(this.config.ghRepoTokens ?? {}).length > 0;
     if (
       this.restClient &&
-      (!token ||
-        token === this.config.ghToken ||
-        Object.keys(this.config.ghOrgTokens ?? {}).length === 0)
+      (!token || token === this.config.ghToken || !hasScopedTokens)
     ) {
       return this.restClient;
     }
@@ -725,7 +740,13 @@ export class GitHubSyncService {
   }
 
   public getOwner(): string | null {
-    return this.viewerLogin ?? this.config.ghOwner ?? this.config.ghOrgs[0] ?? null;
+    return (
+      this.viewerLogin ??
+      this.config.ghOwner ??
+      this.config.ghOrgs[0] ??
+      this.config.ghRepos[0]?.owner ??
+      null
+    );
   }
 
   private redact(error: unknown): string {
@@ -826,6 +847,8 @@ export class GitHubSyncService {
     const snapshotsByKey = new Map<string, SyncedRepoSnapshot>();
     const syncedOwners = new Set<string>();
     const succeededOwners = new Set<string>();
+    const succeededFullNames = new Set<string>();
+    const failedFullNames = new Set<string>();
     const listingErrors: string[] = [];
     const repoErrors: string[] = [];
     let upsertErrors = 0;
@@ -882,7 +905,7 @@ export class GitHubSyncService {
               for (const node of response.viewer.repositories.nodes ?? []) {
                 if (node) {
                   targetSnapshots.push({
-                    snapshot: mapRepoNode(node),
+                    snapshot: mapRepoNode(node, this.config.detectReleasePrs),
                     workflowFileNames: extractWorkflowFileNames(node),
                   });
                 }
@@ -908,7 +931,7 @@ export class GitHubSyncService {
               for (const node of response.repositoryOwner.repositories.nodes ?? []) {
                 if (node) {
                   targetSnapshots.push({
-                    snapshot: mapRepoNode(node),
+                    snapshot: mapRepoNode(node, this.config.detectReleasePrs),
                     workflowFileNames: extractWorkflowFileNames(node),
                   });
                 }
@@ -944,6 +967,69 @@ export class GitHubSyncService {
         }
       }
 
+      const explicitRepoTargets: ConfiguredRepoRef[] = [];
+      const queuedRepoKeys = new Set<string>();
+      for (const repoRef of this.config.ghRepos ?? []) {
+        const key = buildRepoFullName(repoRef.owner, repoRef.name).toLowerCase();
+        if (!queuedRepoKeys.has(key)) {
+          queuedRepoKeys.add(key);
+          explicitRepoTargets.push(repoRef);
+        }
+      }
+      for (const rawKey of Object.keys(this.config.ghRepoTokens ?? {})) {
+        const parsed = parseRepoFullName(rawKey);
+        if (!parsed) {
+          continue;
+        }
+        const key = buildRepoFullName(parsed.owner, parsed.name).toLowerCase();
+        if (!queuedRepoKeys.has(key)) {
+          queuedRepoKeys.add(key);
+          explicitRepoTargets.push(parsed);
+        }
+      }
+
+      for (const repoTarget of explicitRepoTargets) {
+        const fullName = buildRepoFullName(repoTarget.owner, repoTarget.name);
+        const fullNameKey = fullName.toLowerCase();
+        if (snapshotsByKey.has(fullNameKey)) {
+          succeededFullNames.add(fullNameKey);
+          continue;
+        }
+        try {
+          const client = this.getGraphqlClientForOwner(repoTarget.owner, repoTarget.name);
+          if (!client) {
+            throw new Error(`GitHub token is not configured for '${fullName}'`);
+          }
+          const response = await this.queryGraphql<SingleRepoResponse>(
+            client,
+            SINGLE_REPO_QUERY,
+            { owner: repoTarget.owner, name: repoTarget.name },
+          );
+          trackRateLimit(response.rateLimit);
+          if (!response.repository) {
+            const message = `${fullName}: Repository not found or not accessible`;
+            failedFullNames.add(fullNameKey);
+            listingErrors.push(message);
+            repoErrors.push(message);
+            this.logger.warn(`Failed to fetch repo ${message}`);
+            continue;
+          }
+          const snapshot = mapRepoNode(response.repository, this.config.detectReleasePrs);
+          const workflowFileNames = extractWorkflowFileNames(response.repository);
+          const resolvedKey = buildRepoFullName(snapshot.owner, snapshot.name).toLowerCase();
+          snapshotsByKey.set(resolvedKey, { snapshot, workflowFileNames });
+          succeededFullNames.add(fullNameKey);
+          succeededFullNames.add(resolvedKey);
+          targetsSucceeded += 1;
+        } catch (error) {
+          const message = `${fullName}: ${this.redact(error)}`;
+          failedFullNames.add(fullNameKey);
+          listingErrors.push(message);
+          repoErrors.push(message);
+          this.logger.warn(`Failed to fetch repo ${message}`);
+        }
+      }
+
       const entries = Array.from(snapshotsByKey.values());
       for (const { snapshot } of entries) {
         const fullName = buildRepoFullName(snapshot.owner, snapshot.name);
@@ -962,8 +1048,13 @@ export class GitHubSyncService {
       );
       if (listingErrors.length === 0 && upsertErrors === 0) {
         this.repo.pruneMissingRepos(activeFullNames);
-      } else if (succeededOwners.size > 0 && upsertErrors === 0) {
-        this.repo.pruneMissingRepos(activeFullNames, succeededOwners);
+      } else if ((succeededOwners.size > 0 || succeededFullNames.size > 0) && upsertErrors === 0) {
+        this.repo.pruneMissingRepos(
+          activeFullNames,
+          succeededOwners,
+          succeededFullNames,
+          failedFullNames,
+        );
       }
 
       for (const { snapshot, workflowFileNames } of entries) {
@@ -1020,9 +1111,12 @@ export class GitHubSyncService {
       return;
     }
 
-    const client = this.getGraphqlClientForOwner(targetOwner);
+    const client = this.getGraphqlClientForOwner(targetOwner, targetName);
     if (!client) {
-      throw new HttpError(503, `GitHub token is not configured for owner '${targetOwner}'`);
+      throw new HttpError(
+        503,
+        `GitHub token is not configured for '${targetOwner}/${targetName}'`,
+      );
     }
 
     const response = await this.queryGraphql<SingleRepoResponse>(client, SINGLE_REPO_QUERY, {
@@ -1034,7 +1128,7 @@ export class GitHubSyncService {
       return;
     }
 
-    const snapshot = mapRepoNode(response.repository);
+    const snapshot = mapRepoNode(response.repository, this.config.detectReleasePrs);
     const workflowFileNames = extractWorkflowFileNames(response.repository);
     this.repo.upsertRepoSnapshot(snapshot);
     await this.enrichRepo(snapshot, workflowFileNames);
@@ -1044,7 +1138,7 @@ export class GitHubSyncService {
     snapshot: RepoSnapshot,
     workflowFileNames?: string[] | null,
   ): Promise<void> {
-    const rest = this.getRestClientForOwner(snapshot.owner);
+    const rest = this.getRestClientForOwner(snapshot.owner, snapshot.name);
     if (!rest) {
       return;
     }

@@ -611,11 +611,11 @@ export class OrbitBridge {
       return false;
     }
 
-    const token = resolveGitHubToken(this.config, parsedOwner.data);
+    const token = resolveGitHubToken(this.config, parsedOwner.data, repoName);
     if (!token) {
       throw new HttpError(
         503,
-        `Cannot clone missing workspace without GitHub token configured for owner '${parsedOwner.data}'`,
+        `Cannot clone missing workspace without GitHub token configured for '${parsedOwner.data}/${repoName}'`,
       );
     }
 

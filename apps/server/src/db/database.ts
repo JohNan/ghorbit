@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { detectReleaseAutomationPr, type Label } from "@ghorbit/shared";
 
 const DEFAULT_GROUPS = [
   { id: "home-assistant", name: "Home Assistant", color: "#0ea5e9", sortOrder: 10 },
@@ -10,7 +11,7 @@ const DEFAULT_GROUPS = [
   { id: "other", name: "Other", color: "#64748b", sortOrder: 90 },
 ] as const;
 
-const SCHEMA_V2_SQL = `
+const SCHEMA_V3_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
   version INTEGER PRIMARY KEY,
   applied_at TEXT NOT NULL
@@ -67,6 +68,8 @@ CREATE TABLE IF NOT EXISTS pull_requests (
   is_bot INTEGER NOT NULL DEFAULT 0,
   is_dependabot INTEGER NOT NULL DEFAULT 0,
   is_draft INTEGER NOT NULL DEFAULT 0,
+  is_release_pr INTEGER NOT NULL DEFAULT 0,
+  release_automation_tool TEXT,
   head_ref_name TEXT NOT NULL,
   head_sha TEXT NOT NULL,
   base_ref_name TEXT NOT NULL,
@@ -521,6 +524,95 @@ function migrateV1ToV2(db: DatabaseSync): void {
   }
 }
 
+function migrateV2ToV3(db: DatabaseSync): void {
+  let committed = false;
+  try {
+    db.exec("BEGIN;");
+
+    const prCols = db
+      .prepare("PRAGMA table_info(pull_requests)")
+      .all() as unknown as Array<{ name: string }>;
+    const colNames = new Set(prCols.map((col) => col.name));
+
+    if (!colNames.has("is_release_pr")) {
+      db.exec("ALTER TABLE pull_requests ADD COLUMN is_release_pr INTEGER NOT NULL DEFAULT 0;");
+    }
+    if (!colNames.has("release_automation_tool")) {
+      db.exec("ALTER TABLE pull_requests ADD COLUMN release_automation_tool TEXT;");
+    }
+
+    const prRows = db
+      .prepare(
+        `SELECT repo_full_name, number, author, head_ref_name, title, labels_json
+         FROM pull_requests`,
+      )
+      .all() as unknown as Array<{
+        repo_full_name: string;
+        number: number;
+        author: string;
+        head_ref_name: string;
+        title: string;
+        labels_json: string;
+      }>;
+
+    const updateStmt = db.prepare(
+      `UPDATE pull_requests
+       SET is_release_pr = ?, release_automation_tool = ?
+       WHERE repo_full_name = ? AND number = ?`,
+    );
+
+    for (const row of prRows) {
+      let labels: Label[] = [];
+      try {
+        const parsed: unknown = JSON.parse(row.labels_json);
+        if (Array.isArray(parsed)) {
+          labels = parsed.filter(
+            (entry): entry is Label =>
+              typeof entry === "object" &&
+              entry !== null &&
+              typeof (entry as { name?: unknown }).name === "string",
+          );
+        }
+      } catch {
+        labels = [];
+      }
+
+      const tool = detectReleaseAutomationPr({
+        author: row.author,
+        headRefName: row.head_ref_name,
+        title: row.title,
+        labels,
+      });
+
+      updateStmt.run(tool ? 1 : 0, tool, row.repo_full_name, row.number);
+    }
+
+    if (!tableExists(db, "schema_migrations")) {
+      db.exec(`
+        CREATE TABLE IF NOT EXISTS schema_migrations (
+          version INTEGER PRIMARY KEY,
+          applied_at TEXT NOT NULL
+        );
+      `);
+    }
+    db.prepare(
+      "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (3, ?)",
+    ).run(new Date().toISOString());
+
+    db.exec("COMMIT;");
+    committed = true;
+  } catch (error) {
+    if (!committed) {
+      try {
+        db.exec("ROLLBACK;");
+      } catch {
+        // Ignore rollback failure when transaction is already closed.
+      }
+    }
+    throw error;
+  }
+}
+
 export function openDatabase(dbPath: string): DatabaseSync {
   if (dbPath !== ":memory:") {
     const dir = path.dirname(path.resolve(dbPath));
@@ -533,13 +625,14 @@ export function openDatabase(dbPath: string): DatabaseSync {
 
   if (!tableExists(db, "repos")) {
     db.exec("PRAGMA foreign_keys = ON;");
-    db.exec(SCHEMA_V2_SQL);
+    db.exec(SCHEMA_V3_SQL);
     const now = new Date().toISOString();
     const insertMigration = db.prepare(
       "INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)",
     );
     insertMigration.run(1, now);
     insertMigration.run(2, now);
+    insertMigration.run(3, now);
   } else {
     const hasV2 = tableExists(db, "schema_migrations")
       ? db.prepare("SELECT version FROM schema_migrations WHERE version = 2").get()
@@ -548,7 +641,13 @@ export function openDatabase(dbPath: string): DatabaseSync {
       migrateV1ToV2(db);
     }
     db.exec("PRAGMA foreign_keys = ON;");
-    db.exec(SCHEMA_V2_SQL);
+    db.exec(SCHEMA_V3_SQL);
+    const hasV3 = tableExists(db, "schema_migrations")
+      ? db.prepare("SELECT version FROM schema_migrations WHERE version = 3").get()
+      : undefined;
+    if (!hasV3) {
+      migrateV2ToV3(db);
+    }
   }
 
   const groupCountRow = db
