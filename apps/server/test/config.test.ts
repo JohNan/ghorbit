@@ -6,6 +6,7 @@ import {
   loadConfig,
   parseGhOrgs,
   parseGhOrgTokens,
+  parseGhRepos,
   resolveGitHubToken,
 } from "../src/config.js";
 
@@ -13,6 +14,9 @@ function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     ghOrgs: [],
     ghOrgTokens: {},
+    ghRepos: [],
+    ghRepoTokens: {},
+    detectReleasePrs: true,
     port: 3000,
     host: "127.0.0.1",
     dataDir: ":memory:",
@@ -132,5 +136,93 @@ describe("config", () => {
     expect(resolveGitHubToken(mixed, "acme-org")).toBe("ghp_org_secret");
     expect(resolveGitHubToken(mixed, "octocat")).toBe("ghp_default_secret");
     expect(resolveGitHubToken(mixed)).toBe("ghp_default_secret");
+  });
+
+  it("parses and deduplicates GH_REPOS case-insensitively and rejects invalid entries", () => {
+    expect(parseGhRepos(undefined)).toEqual([]);
+    expect(parseGhRepos("  , ")).toEqual([]);
+    expect(
+      parseGhRepos("Ext-Org/Cool-Lib, acme-org/shared-app, ext-org/cool-lib"),
+    ).toEqual([
+      { owner: "Ext-Org", name: "Cool-Lib" },
+      { owner: "acme-org", name: "shared-app" },
+    ]);
+
+    expect(() => parseGhRepos("only-owner")).toThrow(/GH_REPOS/);
+    expect(() => parseGhRepos("org/repo/extra")).toThrow(/GH_REPOS/);
+    expect(() => parseGhRepos("bad owner/repo")).toThrow(/GH_REPOS/);
+    expect(() => parseGhRepos("org/..")).toThrow(/GH_REPOS/);
+  });
+
+  it("parses owner/repo=token entries in GH_ORG_TOKENS without echoing secrets", () => {
+    const parsed = parseGhOrgTokens(
+      "Acme-Org=ghp_org_tok, Ext-Org/Cool-Lib=ghp_repo=tok=, ext-org/cool-lib=ghp_repo_updated",
+    );
+    expect(parsed.owners).toEqual(["Acme-Org"]);
+    expect(parsed.tokens).toEqual({ "acme-org": "ghp_org_tok" });
+    expect(parsed.repos).toEqual([{ owner: "Ext-Org", name: "Cool-Lib" }]);
+    expect(parsed.repoTokens).toEqual({ "ext-org/cool-lib": "ghp_repo_updated" });
+
+    const secret = "ghp_never_leak_repo_token_secret_98765";
+    try {
+      parseGhOrgTokens(`ext-org/bad/repo=${secret}`);
+      expect.unreachable("Expected parseGhOrgTokens to throw");
+    } catch (error) {
+      expect(String(error)).toContain("GH_ORG_TOKENS");
+      expect(String(error)).not.toContain(secret);
+    }
+
+    expect(() => parseGhOrgTokens("ext-org/cool-lib=")).toThrow(/Empty GitHub token/);
+    expect(() => parseGhOrgTokens("ext-org/cool-lib=   ")).toThrow(/Empty GitHub token/);
+  });
+
+  it("parses DETECT_RELEASE_PRS boolean env values with default true", () => {
+    expect(loadConfig({}).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "" }).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "true" }).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "TRUE" }).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "1" }).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "yes" }).detectReleasePrs).toBe(true);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "false" }).detectReleasePrs).toBe(false);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "FALSE" }).detectReleasePrs).toBe(false);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "0" }).detectReleasePrs).toBe(false);
+    expect(loadConfig({ DETECT_RELEASE_PRS: "No" }).detectReleasePrs).toBe(false);
+    expect(() => loadConfig({ DETECT_RELEASE_PRS: "maybe" })).toThrow();
+  });
+
+  it("merges GH_REPOS with repo-scoped GH_ORG_TOKENS and applies repo > org > default precedence", () => {
+    const config = loadConfig({
+      GH_TOKEN: "ghp_default_tok",
+      GH_ORGS: "acme-org",
+      GH_REPOS: "Ext-Org/Shared-Lib, acme-org/app",
+      GH_ORG_TOKENS:
+        "acme-org=ghp_acme_org_tok, acme-org/app=ghp_acme_app_tok, ext-org/shared-lib=ghp_ext_repo_tok, your-org/solo-repo=ghp_solo_tok",
+      DETECT_RELEASE_PRS: "false",
+    });
+
+    expect(config.ghRepos).toEqual([
+      { owner: "Ext-Org", name: "Shared-Lib" },
+      { owner: "acme-org", name: "app" },
+      { owner: "your-org", name: "solo-repo" },
+    ]);
+    expect(config.ghRepoTokens).toEqual({
+      "acme-org/app": "ghp_acme_app_tok",
+      "ext-org/shared-lib": "ghp_ext_repo_tok",
+      "your-org/solo-repo": "ghp_solo_tok",
+    });
+    expect(config.detectReleasePrs).toBe(false);
+
+    // Token precedence: owner/repo > owner > GH_TOKEN
+    expect(resolveGitHubToken(config, "Acme-Org", "App")).toBe("ghp_acme_app_tok");
+    expect(resolveGitHubToken(config, "Acme-Org", "Other-Repo")).toBe("ghp_acme_org_tok");
+    expect(resolveGitHubToken(config, "Octocat", "Other-Repo")).toBe("ghp_default_tok");
+    expect(resolveGitHubToken(config, "Ext-Org", "Shared-Lib")).toBe("ghp_ext_repo_tok");
+
+    const repoOnly = makeConfig({
+      ghRepos: [{ owner: "ext-org", name: "cool-lib" }],
+      ghRepoTokens: { "ext-org/cool-lib": "ghp_repo_only_secret" },
+    });
+    expect(hasAnyGitHubToken(repoOnly)).toBe(true);
+    expect(collectConfigSecrets(repoOnly)).toContain("ghp_repo_only_secret");
   });
 });

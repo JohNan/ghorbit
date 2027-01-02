@@ -1,3 +1,4 @@
+import type * as ChildProcess from "node:child_process";
 import http from "node:http";
 import fs from "node:fs";
 import os from "node:os";
@@ -16,10 +17,27 @@ import {
   resolveSafeWorkspacePath,
 } from "../src/services/orbit-bridge.js";
 
+const execFileMock = vi.hoisted(() => vi.fn());
+vi.mock("node:child_process", async (importOriginal) => {
+  const actual = await importOriginal<typeof ChildProcess>();
+  return {
+    ...actual,
+    execFile: (...args: unknown[]) => {
+      if (execFileMock.getMockImplementation()) {
+        return execFileMock(...args);
+      }
+      return actual.execFile(...(args as Parameters<typeof actual.execFile>));
+    },
+  };
+});
+
 function makeConfig(overrides: Partial<AppConfig> = {}): AppConfig {
   return {
     ghOrgs: [],
     ghOrgTokens: {},
+    ghRepos: [],
+    ghRepoTokens: {},
+    detectReleasePrs: true,
     port: 3000,
     host: "127.0.0.1",
     dataDir: ":memory:",
@@ -39,6 +57,7 @@ describe("OrbitBridge", () => {
   const httpServers: http.Server[] = [];
 
   afterEach(async () => {
+    execFileMock.mockReset();
     for (const server of servers.splice(0)) {
       await new Promise<void>((resolve) => server.close(() => resolve()));
     }
@@ -627,5 +646,38 @@ describe("OrbitBridge", () => {
     await expect(
       bridge.ensureWorkspaceCloned("acme-org", "shared-app", "acme-org-shared-app"),
     ).rejects.toMatchObject({ status: 409 });
+  });
+
+  it("uses repo-scoped token from ghRepoTokens when cloning a workspace", async () => {
+    const workspaceDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-repo-tok-"));
+    tempDirs.push(workspaceDir);
+
+    const repoToken = "ghp_repo_specific_clone_token";
+    const expectedAuth = `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${repoToken}`, "utf8").toString("base64")}`;
+
+    let capturedEnv: Record<string, string | undefined> | undefined;
+    execFileMock.mockImplementationOnce(
+      (
+        _cmd: string,
+        _args: string[],
+        options: { env?: Record<string, string | undefined> },
+        callback: (err: Error | null, stdout: string, stderr: string) => void,
+      ) => {
+        capturedEnv = options.env;
+        callback(null, "", "");
+      },
+    );
+
+    const { bridge } = setupBridge({
+      ghToken: "ghp_default_tok",
+      ghOrgTokens: { "ext-org": "ghp_org_tok" },
+      ghRepoTokens: { "ext-org/collab-lib": repoToken },
+      ghRepos: [{ owner: "ext-org", name: "collab-lib" }],
+      workspaceDir,
+    });
+
+    const cloned = await bridge.ensureWorkspaceCloned("ext-org", "collab-lib");
+    expect(cloned).toBe(true);
+    expect(capturedEnv?.GIT_CONFIG_VALUE_0).toBe(expectedAuth);
   });
 });

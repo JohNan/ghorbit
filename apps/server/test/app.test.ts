@@ -24,6 +24,9 @@ describe("createApp", () => {
     const config: AppConfig = {
       ghOrgs: [],
       ghOrgTokens: {},
+      ghRepos: [],
+      ghRepoTokens: {},
+      detectReleasePrs: true,
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -275,6 +278,9 @@ describe("createApp", () => {
     const config: AppConfig = {
       ghOrgs: [],
       ghOrgTokens: {},
+      ghRepos: [],
+      ghRepoTokens: {},
+      detectReleasePrs: true,
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -420,6 +426,9 @@ describe("createApp", () => {
     const config: AppConfig = {
       ghOrgs: [],
       ghOrgTokens: {},
+      ghRepos: [],
+      ghRepoTokens: {},
+      detectReleasePrs: true,
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -534,6 +543,9 @@ describe("createApp", () => {
       ghToken: "ghp_default_tok",
       ghOrgs: ["acme-org"],
       ghOrgTokens: { "acme-org": orgSecret },
+      ghRepos: [],
+      ghRepoTokens: {},
+      detectReleasePrs: true,
       port: 3000,
       host: "127.0.0.1",
       dataDir: ":memory:",
@@ -707,5 +719,163 @@ describe("createApp", () => {
       expect.objectContaining({ owner: "acme-org", repo: "shared-repo" }),
       "acme-org",
     );
+  });
+
+  it("rejects release-automation PRs in bulkMergeDependabot and selects repo-scoped tokens", async () => {
+    const defaultMergeSpy = vi.fn().mockResolvedValue({
+      data: { merged: true, sha: "d1", message: "Merged" },
+    });
+    const orgMergeSpy = vi.fn().mockResolvedValue({
+      data: { merged: true, sha: "o1", message: "Merged" },
+    });
+    const repoMergeSpy = vi.fn().mockResolvedValue({
+      data: { merged: true, sha: "r1", message: "Merged" },
+    });
+
+    const config: AppConfig = {
+      ghToken: "ghp_default_tok",
+      ghOrgs: ["ext-org"],
+      ghOrgTokens: { "ext-org": "ghp_ext_org_tok" },
+      ghRepos: [{ owner: "ext-org", name: "collab-lib" }],
+      ghRepoTokens: { "ext-org/collab-lib": "ghp_ext_repo_tok" },
+      detectReleasePrs: true,
+      port: 3000,
+      host: "127.0.0.1",
+      dataDir: ":memory:",
+      workspaceDir: os.tmpdir(),
+      corsOrigins: [],
+      syncIntervalMs: 180_000,
+      orbitPollIntervalMs: 15_000,
+    };
+
+    const db = openDatabase(":memory:");
+    dbs.push(db);
+    const repo = new GhorbitRepository(db);
+    const syncService = new GitHubSyncService({ config, repo });
+    vi.spyOn(syncService, "syncRepo").mockResolvedValue();
+    const actionsService = new GitHubActionsService({
+      config,
+      repo,
+      syncService,
+      restClientFactory: (token) =>
+        ({
+          pulls: {
+            merge:
+              token === "ghp_ext_repo_tok"
+                ? repoMergeSpy
+                : token === "ghp_ext_org_tok"
+                  ? orgMergeSpy
+                  : defaultMergeSpy,
+          },
+        }) as unknown as Octokit,
+    });
+    const orbitBridge = new OrbitBridge({ config, repo });
+    const app = createApp({ config, repo, syncService, actionsService, orbitBridge });
+
+    repo.upsertRepoSnapshot({
+      name: "collab-lib",
+      owner: "ext-org",
+      description: null,
+      url: "https://github.com/ext-org/collab-lib",
+      isPrivate: false,
+      primaryLanguage: "TypeScript",
+      topics: [],
+      defaultBranch: "main",
+      defaultBranchSha: "sha0",
+      defaultBranchCi: "SUCCESS",
+      allowedMergeMethods: ["squash"],
+      pushedAt: "2026-01-10T00:00:00.000Z",
+      updatedAt: "2026-01-10T00:00:00.000Z",
+      pullRequests: [
+        {
+          number: 10,
+          title: "chore(main): release 1.4.0",
+          body: "",
+          url: "https://github.com/ext-org/collab-lib/pull/10",
+          author: "release-please[bot]",
+          isBot: true,
+          isDependabot: false,
+          isDraft: false,
+          isReleasePr: true,
+          releaseAutomationTool: "release-please",
+          headRefName: "release-please--branches--main",
+          headSha: "rp10",
+          baseRefName: "main",
+          mergeable: "MERGEABLE",
+          reviewDecision: "NONE",
+          ciState: "SUCCESS",
+          ciChecks: [],
+          labels: [],
+          commentsCount: 0,
+          additions: 5,
+          deletions: 1,
+          changedFiles: 2,
+          createdAt: "2026-01-09T00:00:00.000Z",
+          updatedAt: "2026-01-10T00:00:00.000Z",
+        },
+        {
+          number: 11,
+          title: "Bump dep",
+          body: "",
+          url: "https://github.com/ext-org/collab-lib/pull/11",
+          author: "dependabot[bot]",
+          isBot: true,
+          isDependabot: true,
+          isDraft: false,
+          isReleasePr: false,
+          releaseAutomationTool: null,
+          headRefName: "dependabot/npm/zod",
+          headSha: "dep11",
+          baseRefName: "main",
+          mergeable: "MERGEABLE",
+          reviewDecision: "NONE",
+          ciState: "SUCCESS",
+          ciChecks: [],
+          labels: [],
+          commentsCount: 0,
+          additions: 1,
+          deletions: 1,
+          changedFiles: 1,
+          createdAt: "2026-01-09T00:00:00.000Z",
+          updatedAt: "2026-01-10T00:00:00.000Z",
+        },
+      ],
+      issues: [],
+      releases: [],
+    });
+
+    const bulkRes = await app.request("/api/dependabot/bulk-merge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        items: [
+          { owner: "ext-org", repo: "collab-lib", number: 10 },
+          { owner: "ext-org", repo: "collab-lib", number: 11 },
+        ],
+      }),
+    });
+    expect(bulkRes.status).toBe(200);
+    const bulkBody = (await bulkRes.json()) as {
+      results: Array<{ number: number; ok: boolean; error?: string }>;
+    };
+    expect(bulkBody.results).toEqual([
+      {
+        owner: "ext-org",
+        repo: "collab-lib",
+        number: 10,
+        ok: false,
+        error: "Skipped: PR is a release-automation PR",
+      },
+      {
+        owner: "ext-org",
+        repo: "collab-lib",
+        number: 11,
+        ok: true,
+        method: "squash",
+      },
+    ]);
+    expect(repoMergeSpy).toHaveBeenCalledTimes(1);
+    expect(orgMergeSpy).not.toHaveBeenCalled();
+    expect(defaultMergeSpy).not.toHaveBeenCalled();
   });
 });

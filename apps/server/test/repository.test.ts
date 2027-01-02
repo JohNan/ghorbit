@@ -7,6 +7,8 @@ import {
   buildIssueTargetKey,
   buildPrTargetKey,
   buildReleaseTargetKey,
+  detectReleaseAutomationPr,
+  isBotLogin,
   type ReleaseRecord,
 } from "@ghorbit/shared";
 import { openDatabase } from "../src/db/database.js";
@@ -647,6 +649,9 @@ describe("GhorbitRepository", () => {
       expect(
         migratedDb.prepare("SELECT version FROM schema_migrations WHERE version = 2").get(),
       ).toBeDefined();
+      expect(
+        migratedDb.prepare("SELECT version FROM schema_migrations WHERE version = 3").get(),
+      ).toBeDefined();
 
       const detail = repo.getRepoDetail("legacy-app", makeLiveState(), "octocat");
       expect(detail?.repo.fullName).toBe("octocat/legacy-app");
@@ -912,5 +917,318 @@ describe("GhorbitRepository", () => {
       .prepare("SELECT COUNT(*) AS count FROM triage_state WHERE target_type = 'pr'")
       .get() as { count: number };
     expect(afterCount.count).toBe(0);
+  });
+
+  it("detects release-please and changesets PRs without false positives", () => {
+    expect(
+      detectReleaseAutomationPr({
+        author: "release-please[bot]",
+        headRefName: "release-please--branches--main",
+        title: "chore(main): release 1.2.0",
+        labels: [],
+      }),
+    ).toBe("release-please");
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "octocat",
+        headRefName: "release-please--branches--main--components--app",
+        title: "chore: release app",
+        labels: [],
+      }),
+    ).toBe("release-please");
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "octocat",
+        headRefName: "feat/custom-branch",
+        title: "Release 2.0.0",
+        labels: [{ name: "autorelease: pending" }],
+      }),
+    ).toBe("release-please");
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "github-actions[bot]",
+        headRefName: "changeset-release/main",
+        title: "Version Packages",
+        labels: [],
+      }),
+    ).toBe("changesets");
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "changeset-bot[bot]",
+        headRefName: "custom/release",
+        title: "Version Packages",
+        labels: [],
+      }),
+    ).toBe("changesets");
+
+    // GraphQL Bot.login values omit the [bot] suffix
+    expect(isBotLogin("github-actions")).toBe(true);
+    expect(isBotLogin("release-please")).toBe(true);
+    expect(isBotLogin("changeset-bot")).toBe(true);
+    expect(
+      detectReleaseAutomationPr({
+        author: "github-actions",
+        headRefName: "custom/release",
+        title: "Version Packages",
+        labels: [],
+      }),
+    ).toBe("changesets");
+
+    // Negatives: dependabot, renovate, and human PRs
+    expect(
+      detectReleaseAutomationPr({
+        author: "dependabot[bot]",
+        headRefName: "dependabot/npm/vite-6.0.0",
+        title: "Bump vite from 5.0.0 to 6.0.0",
+        labels: [{ name: "dependencies" }],
+      }),
+    ).toBeNull();
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "renovate[bot]",
+        headRefName: "renovate/eslint-9.x",
+        title: "chore(deps): update dependency eslint to v9",
+        labels: [],
+      }),
+    ).toBeNull();
+
+    expect(
+      detectReleaseAutomationPr({
+        author: "octocat",
+        headRefName: "feat/add-release-notes",
+        title: "Improve release notes formatting",
+        labels: [{ name: "enhancement" }],
+      }),
+    ).toBeNull();
+  });
+
+  it("migrates a v2 SQLite database to v3 and backfills release-automation PRs", () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "ghorbit-mig-v3-"));
+    const dbPath = path.join(tmpDir, "v2.sqlite");
+    try {
+      const v2Db = new DatabaseSync(dbPath);
+      v2Db.exec(`
+        PRAGMA journal_mode = WAL;
+        PRAGMA foreign_keys = ON;
+        CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at TEXT NOT NULL);
+        INSERT INTO schema_migrations (version, applied_at) VALUES (1, '2026-01-01T00:00:00.000Z');
+        INSERT INTO schema_migrations (version, applied_at) VALUES (2, '2026-01-02T00:00:00.000Z');
+        CREATE TABLE repos (
+          full_name TEXT PRIMARY KEY COLLATE NOCASE,
+          owner TEXT NOT NULL,
+          name TEXT NOT NULL,
+          description TEXT,
+          url TEXT NOT NULL,
+          is_private INTEGER NOT NULL DEFAULT 0,
+          primary_language TEXT,
+          topics_json TEXT NOT NULL DEFAULT '[]',
+          default_branch TEXT NOT NULL DEFAULT 'main',
+          default_branch_sha TEXT,
+          default_branch_ci TEXT NOT NULL DEFAULT 'NONE',
+          allowed_merge_methods_json TEXT NOT NULL DEFAULT '["squash"]',
+          pushed_at TEXT,
+          updated_at TEXT NOT NULL,
+          manual_groups INTEGER NOT NULL DEFAULT 0,
+          muted INTEGER NOT NULL DEFAULT 0,
+          pinned INTEGER NOT NULL DEFAULT 0,
+          unreleased_commit_count INTEGER NOT NULL DEFAULT 0,
+          unreleased_commits_json TEXT NOT NULL DEFAULT '[]',
+          compare_etag TEXT,
+          compared_base_ref TEXT,
+          compared_head_sha TEXT,
+          workflows_sha TEXT
+        );
+        CREATE TABLE repo_groups (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          color TEXT NOT NULL,
+          sort_order INTEGER NOT NULL DEFAULT 50
+        );
+        CREATE TABLE repo_group_assignments (
+          repo_full_name TEXT NOT NULL COLLATE NOCASE,
+          group_id TEXT NOT NULL,
+          PRIMARY KEY (repo_full_name, group_id),
+          FOREIGN KEY (repo_full_name) REFERENCES repos(full_name) ON DELETE CASCADE ON UPDATE CASCADE,
+          FOREIGN KEY (group_id) REFERENCES repo_groups(id) ON DELETE CASCADE
+        );
+        CREATE TABLE pull_requests (
+          repo_full_name TEXT NOT NULL COLLATE NOCASE,
+          number INTEGER NOT NULL,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          url TEXT NOT NULL,
+          author TEXT NOT NULL,
+          is_bot INTEGER NOT NULL DEFAULT 0,
+          is_dependabot INTEGER NOT NULL DEFAULT 0,
+          is_draft INTEGER NOT NULL DEFAULT 0,
+          head_ref_name TEXT NOT NULL,
+          head_sha TEXT NOT NULL,
+          base_ref_name TEXT NOT NULL,
+          mergeable TEXT NOT NULL DEFAULT 'UNKNOWN',
+          review_decision TEXT NOT NULL DEFAULT 'NONE',
+          ci_state TEXT NOT NULL DEFAULT 'NONE',
+          ci_checks_json TEXT NOT NULL DEFAULT '[]',
+          labels_json TEXT NOT NULL DEFAULT '[]',
+          comments_count INTEGER NOT NULL DEFAULT 0,
+          additions INTEGER NOT NULL DEFAULT 0,
+          deletions INTEGER NOT NULL DEFAULT 0,
+          changed_files INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (repo_full_name, number),
+          FOREIGN KEY (repo_full_name) REFERENCES repos(full_name) ON DELETE CASCADE ON UPDATE CASCADE
+        );
+        INSERT INTO repos (full_name, owner, name, url, updated_at)
+        VALUES ('octocat/app', 'octocat', 'app', 'https://github.com/octocat/app', '2026-01-10T00:00:00.000Z');
+        INSERT INTO pull_requests (
+          repo_full_name, number, title, url, author, is_bot, is_dependabot, is_draft,
+          head_ref_name, head_sha, base_ref_name, labels_json, created_at, updated_at
+        ) VALUES
+          ('octocat/app', 1, 'chore(main): release 1.0.0', 'https://github.com/octocat/app/pull/1',
+           'release-please[bot]', 1, 0, 0, 'release-please--branches--main', 'sha1', 'main',
+           '[{"name":"autorelease: pending","color":"ededed"}]', '2026-01-09T00:00:00.000Z', '2026-01-10T00:00:00.000Z'),
+          ('octocat/app', 2, 'Version Packages', 'https://github.com/octocat/app/pull/2',
+           'github-actions[bot]', 1, 0, 0, 'changeset-release/main', 'sha2', 'main',
+           'not-valid-json', '2026-01-09T00:00:00.000Z', '2026-01-10T00:00:00.000Z'),
+          ('octocat/app', 3, 'Add feature', 'https://github.com/octocat/app/pull/3',
+           'octocat', 0, 0, 0, 'feat/add', 'sha3', 'main',
+           '[]', '2026-01-09T00:00:00.000Z', '2026-01-10T00:00:00.000Z');
+      `);
+      v2Db.close();
+
+      const migratedDb = openDatabase(dbPath);
+      openDbs.push(migratedDb);
+      const repo = new GhorbitRepository(migratedDb);
+
+      expect(
+        migratedDb.prepare("SELECT version FROM schema_migrations WHERE version = 3").get(),
+      ).toBeDefined();
+
+      expect(repo.getPullRequest("octocat/app", 1)).toMatchObject({
+        isReleasePr: true,
+        releaseAutomationTool: "release-please",
+      });
+      expect(repo.getPullRequest("octocat/app", 2)).toMatchObject({
+        isReleasePr: true,
+        releaseAutomationTool: "changesets",
+      });
+      expect(repo.getPullRequest("octocat/app", 3)).toMatchObject({
+        isReleasePr: false,
+        releaseAutomationTool: null,
+      });
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("computes release_pr_open, surfaces release PRs in readyToRelease, and honors detectReleasePrs: false", () => {
+    const db = openDatabase(":memory:");
+    openDbs.push(db);
+    const repo = new GhorbitRepository(db);
+
+    expect(
+      computeReleaseStatus({
+        draftReleases: [],
+        latestRelease: makeRelease(),
+        latestPrerelease: null,
+        unreleasedCommitCount: 5,
+        releasePrs: [{ number: 10 }],
+      }),
+    ).toBe("release_pr_open");
+
+    expect(
+      computeReleaseStatus({
+        draftReleases: [makeRelease({ isDraft: true, isPrerelease: true })],
+        latestRelease: makeRelease(),
+        latestPrerelease: null,
+        unreleasedCommitCount: 5,
+        releasePrs: [{ number: 10 }],
+      }),
+    ).toBe("draft_prerelease");
+
+    repo.upsertRepoSnapshot(
+      makeSnapshot({
+        name: "release-app",
+        owner: "octocat",
+        pullRequests: [
+          {
+            number: 42,
+            title: "chore(main): release 2.1.0",
+            body: "",
+            url: "https://github.com/octocat/release-app/pull/42",
+            author: "release-please[bot]",
+            isBot: true,
+            isDependabot: false,
+            isDraft: false,
+            isReleasePr: true,
+            releaseAutomationTool: "release-please",
+            headRefName: "release-please--branches--main",
+            headSha: "rp1",
+            baseRefName: "main",
+            mergeable: "MERGEABLE",
+            reviewDecision: "NONE",
+            ciState: "SUCCESS",
+            ciChecks: [],
+            labels: [{ name: "autorelease: pending", color: "ededed" }],
+            commentsCount: 0,
+            additions: 10,
+            deletions: 2,
+            changedFiles: 2,
+            createdAt: "2026-01-09T00:00:00.000Z",
+            updatedAt: "2026-01-10T00:00:00.000Z",
+          },
+        ],
+      }),
+    );
+
+    const queue = repo.getActionQueue({}, makeLiveState());
+    expect(queue.dependabotPrs).toHaveLength(0);
+    expect(queue.readyToMerge).toHaveLength(0);
+    expect(queue.prsNeedingAttention).toHaveLength(0);
+    expect(queue.readyToRelease).toHaveLength(1);
+    expect(queue.readyToRelease[0]?.releaseStatus).toBe("release_pr_open");
+    expect(queue.readyToRelease[0]?.releasePrs.map((p) => p.number)).toEqual([42]);
+
+    const searched = repo.getActionQueue({ search: "release-please" }, makeLiveState());
+    expect(searched.readyToRelease).toHaveLength(1);
+    const searchedByNum = repo.getActionQueue({ search: "#42" }, makeLiveState());
+    expect(searchedByNum.readyToRelease).toHaveLength(1);
+
+    // Opt-out via detectReleasePrs: false
+    const disabledRepo = new GhorbitRepository(db, { detectReleasePrs: false });
+    expect(disabledRepo.getPullRequest("octocat/release-app", 42)).toMatchObject({
+      isReleasePr: false,
+      releaseAutomationTool: null,
+    });
+    const disabledQueue = disabledRepo.getActionQueue({}, makeLiveState());
+    expect(disabledQueue.readyToRelease).toHaveLength(0);
+    expect(disabledQueue.dependabotPrs.map((p) => p.number)).toEqual([42]);
+  });
+
+  it("supports pruneMissingRepos scoped by fullNames alongside scopedOwners", () => {
+    const repo = setup();
+    repo.upsertRepoSnapshot(makeSnapshot({ owner: "ext-org", name: "lib-a" }));
+    repo.upsertRepoSnapshot(makeSnapshot({ owner: "ext-org", name: "lib-b" }));
+    repo.upsertRepoSnapshot(makeSnapshot({ owner: "acme-org", name: "svc" }));
+    repo.upsertRepoSnapshot(makeSnapshot({ owner: "acme-org", name: "failed-repo" }));
+    repo.upsertRepoSnapshot(makeSnapshot({ owner: "acme-org", name: "stale-repo" }));
+
+    const deleted = repo.pruneMissingRepos(
+      ["acme-org/svc"],
+      new Set(["acme-org"]),
+      new Set(["ext-org/lib-a"]),
+      new Set(["acme-org/failed-repo"]),
+    );
+    expect(deleted).toBe(2);
+    expect(repo.getRepoByFullName("ext-org", "lib-a")).toBeNull();
+    expect(repo.getRepoByFullName("ext-org", "lib-b")).not.toBeNull();
+    expect(repo.getRepoByFullName("acme-org", "svc")).not.toBeNull();
+    expect(repo.getRepoByFullName("acme-org", "failed-repo")).not.toBeNull();
+    expect(repo.getRepoByFullName("acme-org", "stale-repo")).toBeNull();
   });
 });

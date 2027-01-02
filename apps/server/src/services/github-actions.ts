@@ -41,8 +41,8 @@ export class GitHubActionsService {
     this.restClientFactory = options.restClientFactory;
   }
 
-  private requireClient(owner: string): Octokit {
-    const token = resolveGitHubToken(this.config, owner);
+  private requireClient(owner: string, repoName?: string): Octokit {
+    const token = resolveGitHubToken(this.config, owner, repoName);
     if (this.restClientFactory && token) {
       let cached = this.restClientsByToken.get(token);
       if (!cached) {
@@ -52,11 +52,12 @@ export class GitHubActionsService {
       return cached;
     }
 
+    const hasScopedTokens =
+      Object.keys(this.config.ghOrgTokens ?? {}).length > 0 ||
+      Object.keys(this.config.ghRepoTokens ?? {}).length > 0;
     if (
       this.restClient &&
-      (!token ||
-        token === this.config.ghToken ||
-        Object.keys(this.config.ghOrgTokens ?? {}).length === 0)
+      (!token || token === this.config.ghToken || !hasScopedTokens)
     ) {
       return this.restClient;
     }
@@ -70,7 +71,8 @@ export class GitHubActionsService {
       return cached;
     }
 
-    throw new HttpError(503, `GitHub token is not configured for owner '${owner}'`);
+    const target = repoName ? `'${owner}/${repoName}'` : `owner '${owner}'`;
+    throw new HttpError(503, `GitHub token is not configured for ${target}`);
   }
 
   private requireRepo(repoName: string, owner?: string): StoredRepoMeta {
@@ -132,7 +134,7 @@ export class GitHubActionsService {
     options?: { skipSync?: boolean; owner?: string },
   ): Promise<{ merged: boolean; method: MergeMethod; sha: string | null; message: string }> {
     const stored = this.requireRepo(repoName, options?.owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     const method = this.resolveMergeMethod(stored, req.method);
 
     const result = await client.pulls.merge({
@@ -211,6 +213,16 @@ export class GitHubActionsService {
       }
 
       const pr = this.repo.getPullRequest(stored.fullName, item.number);
+      if (pr?.isReleasePr) {
+        results.push({
+          owner: stored.owner,
+          repo: stored.name,
+          number: item.number,
+          ok: false,
+          error: "Skipped: PR is a release-automation PR",
+        });
+        continue;
+      }
       if (
         !pr ||
         !pr.isBot ||
@@ -273,7 +285,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<{ message: string }> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     const result = await client.pulls.updateBranch({
       owner: stored.owner,
@@ -291,7 +303,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<{ rerunCount: number }> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     const pr = await client.pulls.get({
       owner: stored.owner,
@@ -329,7 +341,7 @@ export class GitHubActionsService {
 
   public async closePr(repoName: string, prNumber: number, owner?: string): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.pulls.update({
       owner: stored.owner,
       repo: stored.name,
@@ -346,7 +358,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.issues.createComment({
       owner: stored.owner,
       repo: stored.name,
@@ -363,7 +375,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.pulls.createReview({
       owner: stored.owner,
       repo: stored.name,
@@ -376,7 +388,7 @@ export class GitHubActionsService {
 
   public async closeIssue(repoName: string, issueNumber: number, owner?: string): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.issues.update({
       owner: stored.owner,
       repo: stored.name,
@@ -388,7 +400,7 @@ export class GitHubActionsService {
 
   public async reopenIssue(repoName: string, issueNumber: number, owner?: string): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.issues.update({
       owner: stored.owner,
       repo: stored.name,
@@ -405,7 +417,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.issues.createComment({
       owner: stored.owner,
       repo: stored.name,
@@ -422,7 +434,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<void> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
     await client.issues.setLabels({
       owner: stored.owner,
       repo: stored.name,
@@ -439,7 +451,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<{ id: number; url: string; tagName: string; draft: boolean; prerelease: boolean }> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     const response = await client.repos.updateRelease({
       owner: stored.owner,
@@ -469,7 +481,7 @@ export class GitHubActionsService {
     owner?: string,
   ): Promise<{ id: number; url: string; tagName: string; draft: boolean; prerelease: boolean }> {
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     const response = await client.repos.createRelease({
       owner: stored.owner,
@@ -503,7 +515,7 @@ export class GitHubActionsService {
       throw new HttpError(400, "Invalid workflow filename");
     }
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     await client.actions.createWorkflowDispatch({
       owner: stored.owner,
@@ -523,7 +535,7 @@ export class GitHubActionsService {
       throw new HttpError(400, "Invalid workflow filename");
     }
     const stored = this.requireRepo(repoName, owner);
-    const client = this.requireClient(stored.owner);
+    const client = this.requireClient(stored.owner, stored.name);
 
     const response = await client.actions.listWorkflowRuns({
       owner: stored.owner,

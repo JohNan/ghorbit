@@ -41,6 +41,8 @@ function makePr(overrides: Partial<PullRequest> = {}): PullRequest {
     author: "octocat",
     isBot: false,
     isDependabot: false,
+    isReleasePr: false,
+    releaseAutomationTool: null,
     isDraft: false,
     headRefName: "feat/health",
     headSha: "abc1234",
@@ -140,6 +142,7 @@ function makeRepo(overrides: Partial<RepoSummary> = {}): RepoSummary {
     latestRelease: null,
     latestPrerelease: null,
     draftReleases: [],
+    releasePrs: [],
     releaseWorkflows: [],
     orbitSession: null,
     localWorkspaceExists: true,
@@ -174,6 +177,7 @@ describe("filters & formatting utilities", () => {
       reviewDecision: "CHANGES_REQUESTED",
     });
     const human = makePr({ isBot: false, isDependabot: false });
+    const releasePr = makePr({ isBot: true, isDependabot: true, isReleasePr: true });
 
     expect(isDependabotGreen(green)).toBe(true);
     expect(isDependabotGreen(failing)).toBe(false);
@@ -181,7 +185,10 @@ describe("filters & formatting utilities", () => {
     expect(isDependabotGreen(draft)).toBe(false);
     expect(isDependabotGreen(changes)).toBe(false);
     expect(isDependabotGreen(human)).toBe(false);
-    expect(countGreenDependabot([green, failing, conflicting, draft, changes, human])).toBe(1);
+    expect(isDependabotGreen(releasePr)).toBe(false);
+    expect(
+      countGreenDependabot([green, failing, conflicting, draft, changes, human, releasePr]),
+    ).toBe(1);
   });
 
   it("filters PRs by group, visibility, search, and snooze state", () => {
@@ -276,6 +283,11 @@ describe("filters & formatting utilities", () => {
     expect(getCiStatusMeta("SUCCESS").tone).toBe("emerald");
     expect(getCiStatusMeta("FAILURE").shortLabel).toBe("Fail");
     expect(getReleaseStatusMeta("draft_stable").label).toBe("Draft Stable");
+    expect(getReleaseStatusMeta("release_pr_open")).toEqual({
+      label: "Release PR Open",
+      shortLabel: "Release PR",
+      tone: "violet",
+    });
     expect(getReleaseStatusMeta("prerelease_pending_stable").label).toBe("Pre-release → Stable");
     expect(getReleaseStatusMeta("unreleased_commits", 5).label).toBe("Unreleased Commits (+5)");
 
@@ -637,6 +649,20 @@ describe("filters & formatting utilities", () => {
         }),
       }),
       makeRepo({
+        name: "repo-release-pr",
+        releaseStatus: "release_pr_open",
+        unreleasedCommitCount: 1,
+        releasePrs: [
+          makePr({
+            number: 88,
+            title: "chore(main): release 1.5.0",
+            isReleasePr: true,
+            releaseAutomationTool: "release-please",
+          }),
+        ],
+        latestRelease: makeRelease({ tagName: "v1.4.0", publishedAt: "2026-01-12T00:00:00.000Z" }),
+      }),
+      makeRepo({
         name: "repo-unreleased",
         releaseStatus: "unreleased_commits",
         unreleasedCommitCount: 9,
@@ -664,6 +690,7 @@ describe("filters & formatting utilities", () => {
     ).toEqual([
       "repo-pre-pending",
       "repo-current",
+      "repo-release-pr",
       "repo-unreleased",
       "repo-draft",
       "repo-empty",
@@ -673,13 +700,19 @@ describe("filters & formatting utilities", () => {
       filterAndSortRepoReleases(repos, { statusFilter: "released", sortBy: "name" }).map(
         (r) => r.name,
       ),
-    ).toEqual(["repo-current", "repo-draft", "repo-pre-pending", "repo-unreleased"]);
+    ).toEqual([
+      "repo-current",
+      "repo-draft",
+      "repo-pre-pending",
+      "repo-release-pr",
+      "repo-unreleased",
+    ]);
 
     expect(
       filterAndSortRepoReleases(repos, { statusFilter: "actionable", sortBy: "status" }).map(
         (r) => r.name,
       ),
-    ).toEqual(["repo-draft", "repo-pre-pending", "repo-unreleased"]);
+    ).toEqual(["repo-draft", "repo-pre-pending", "repo-release-pr", "repo-unreleased"]);
 
     expect(
       filterAndSortRepoReleases(repos, { statusFilter: "no_releases", sortBy: "name" }).map(
@@ -695,6 +728,7 @@ describe("filters & formatting utilities", () => {
       "repo-unreleased",
       "repo-empty",
       "repo-draft",
+      "repo-release-pr",
       "repo-current",
       "repo-pre-pending",
     ]);
@@ -739,6 +773,19 @@ describe("filters & formatting utilities", () => {
         name: "gamma-draft",
         draftReleases: [makeRelease({ tagName: "v2.5.0-draft", isDraft: true })],
       }),
+      makeRepo({
+        name: "delta-release-pr",
+        releaseStatus: "release_pr_open",
+        releasePrs: [
+          makePr({
+            number: 91,
+            title: "Version Packages",
+            isReleasePr: true,
+            releaseAutomationTool: "changesets",
+            headRefName: "changeset-release/main",
+          }),
+        ],
+      }),
     ];
 
     const baseOpts = {
@@ -756,6 +803,12 @@ describe("filters & formatting utilities", () => {
     );
     expect(filterRepos(repos, { ...baseOpts, search: "v2.5.0-draft" }).map((r) => r.name)).toEqual([
       "gamma-draft",
+    ]);
+    expect(
+      filterRepos(repos, { ...baseOpts, search: "version packages" }).map((r) => r.name),
+    ).toEqual(["delta-release-pr"]);
+    expect(filterRepos(repos, { ...baseOpts, search: "changesets" }).map((r) => r.name)).toEqual([
+      "delta-release-pr",
     ]);
   });
 

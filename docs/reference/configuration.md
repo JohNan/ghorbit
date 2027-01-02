@@ -11,7 +11,9 @@ All values are validated at startup via Zod in `apps/server/src/config.ts`.
 | `GH_TOKEN` | Yes (or `GH_ORG_TOKENS`) | *(empty)* | Primary GitHub PAT (fine-grained recommended). Store only in `.env` with `chmod 600 .env`. |
 | `GH_OWNER` | No | *(auto)* | Target GitHub user or org login queried via `repositoryOwner(login:)`. Auto-detected from `GH_TOKEN` (`viewer`) if unset. |
 | `GH_ORGS` | No | *(empty)* | Comma-separated additional GitHub org logins to sync with `GH_TOKEN` (e.g., `your-org,acme-org` for shared/classic PATs). |
-| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` fine-grained PAT mapping (e.g., `your-org=github_pat_...`). Automatically adds listed orgs to sync and falls back to `GH_TOKEN` for unlisted owners. |
+| `GH_REPOS` | No | *(empty)* | Comma-separated explicit `owner/repo` collaborator or external repositories to sync using `GH_TOKEN` (or a matching org/repo token in `GH_ORG_TOKENS`), e.g., `ext-org/shared-lib,octocat/hello-world`. |
+| `GH_ORG_TOKENS` | No | *(empty)* | Comma-separated `owner=token` or repo-scoped `owner/repo=token` fine-grained PAT mapping (e.g., `your-org=github_pat_...,ext-org/shared-lib=github_pat_...`). Automatically adds listed orgs/repos to sync; token precedence is repo token → org token → `GH_TOKEN`. |
+| `DETECT_RELEASE_PRS` | No | `true` | Optional detection of `release-please` and `changesets` release-automation PRs, surfaced in Ready to Release / Releases instead of Dependabot/bot PRs. Set to `false` to opt out. |
 | `GHORBIT_PORT` | No | `3000` | Host port bound on `127.0.0.1` in Compose (or server listen port locally). |
 | `GHORBIT_HOST` | No | `0.0.0.0` | Listen address inside server/container. Pinned to `0.0.0.0` in Compose. |
 | `GHORBIT_DATA_DIR` | No | `./data` | Directory holding `ghorbit.sqlite`. Pinned to `/data` inside Docker. |

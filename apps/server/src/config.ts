@@ -1,11 +1,19 @@
 import { z } from "zod";
-import { RepoOwnerSchema } from "@ghorbit/shared";
+import { parseRepoFullName, RepoOwnerSchema } from "@ghorbit/shared";
+
+export interface ConfiguredRepoRef {
+  owner: string;
+  name: string;
+}
 
 export interface AppConfig {
   ghToken?: string;
   ghOwner?: string;
   ghOrgs: string[];
   ghOrgTokens: Record<string, string>;
+  ghRepos: ConfiguredRepoRef[];
+  ghRepoTokens: Record<string, string>;
+  detectReleasePrs: boolean;
   port: number;
   host: string;
   dataDir: string;
@@ -48,11 +56,36 @@ const optionalHttpUrl = z.preprocess(
     .optional(),
 );
 
+const optionalBoolean = (defaultValue: boolean) =>
+  z.preprocess((value) => {
+    if (value === undefined || value === null) {
+      return defaultValue;
+    }
+    if (typeof value === "boolean") {
+      return value;
+    }
+    if (typeof value === "string") {
+      const trimmed = value.trim().toLowerCase();
+      if (trimmed.length === 0) {
+        return defaultValue;
+      }
+      if (trimmed === "true" || trimmed === "1" || trimmed === "yes") {
+        return true;
+      }
+      if (trimmed === "false" || trimmed === "0" || trimmed === "no") {
+        return false;
+      }
+    }
+    return value;
+  }, z.boolean());
+
 const EnvSchema = z.object({
   GH_TOKEN: optionalString,
   GH_OWNER: optionalOwner,
   GH_ORGS: optionalString,
   GH_ORG_TOKENS: optionalString,
+  GH_REPOS: optionalString,
+  DETECT_RELEASE_PRS: optionalBoolean(true),
   GHORBIT_PORT: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).max(65535).default(3000),
@@ -100,16 +133,47 @@ export function parseGhOrgs(raw?: string): string[] {
   return orgs;
 }
 
+export function parseGhRepos(raw?: string): ConfiguredRepoRef[] {
+  if (!raw) {
+    return [];
+  }
+  const repos: ConfiguredRepoRef[] = [];
+  const seen = new Set<string>();
+  for (const part of raw.split(",")) {
+    const trimmed = part.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const parsed = parseRepoFullName(trimmed);
+    if (!parsed) {
+      throw new Error(
+        `Invalid GitHub repository in GH_REPOS: '${trimmed}'; expected 'owner/repo'`,
+      );
+    }
+    const key = `${parsed.owner.toLowerCase()}/${parsed.name.toLowerCase()}`;
+    if (!seen.has(key)) {
+      seen.add(key);
+      repos.push({ owner: parsed.owner, name: parsed.name });
+    }
+  }
+  return repos;
+}
+
 export function parseGhOrgTokens(raw?: string): {
   owners: string[];
   tokens: Record<string, string>;
+  repos: ConfiguredRepoRef[];
+  repoTokens: Record<string, string>;
 } {
   if (!raw) {
-    return { owners: [], tokens: {} };
+    return { owners: [], tokens: {}, repos: [], repoTokens: {} };
   }
   const owners: string[] = [];
-  const seen = new Set<string>();
+  const seenOwners = new Set<string>();
   const tokens: Record<string, string> = {};
+  const repos: ConfiguredRepoRef[] = [];
+  const seenRepos = new Set<string>();
+  const repoTokens: Record<string, string> = {};
 
   for (const part of raw.split(",")) {
     const trimmed = part.trim();
@@ -118,10 +182,29 @@ export function parseGhOrgTokens(raw?: string): {
     }
     const eqIdx = trimmed.indexOf("=");
     if (eqIdx <= 0) {
-      throw new Error("Invalid GH_ORG_TOKENS entry; expected 'owner=token'");
+      throw new Error("Invalid GH_ORG_TOKENS entry; expected 'owner=token' or 'owner/repo=token'");
     }
     const ownerRaw = trimmed.slice(0, eqIdx).trim();
     const token = trimmed.slice(eqIdx + 1).trim();
+
+    if (ownerRaw.includes("/")) {
+      const parsedRepo = parseRepoFullName(ownerRaw);
+      if (!parsedRepo) {
+        throw new Error(`Invalid GitHub repository in GH_ORG_TOKENS: '${ownerRaw}'`);
+      }
+      if (!token) {
+        throw new Error(
+          `Empty GitHub token for repository '${parsedRepo.owner}/${parsedRepo.name}' in GH_ORG_TOKENS`,
+        );
+      }
+      const key = `${parsedRepo.owner.toLowerCase()}/${parsedRepo.name.toLowerCase()}`;
+      if (!seenRepos.has(key)) {
+        seenRepos.add(key);
+        repos.push({ owner: parsedRepo.owner, name: parsedRepo.name });
+      }
+      repoTokens[key] = token;
+      continue;
+    }
 
     const parsedOwner = RepoOwnerSchema.safeParse(ownerRaw);
     if (!parsedOwner.success) {
@@ -132,20 +215,27 @@ export function parseGhOrgTokens(raw?: string): {
     }
 
     const lower = parsedOwner.data.toLowerCase();
-    if (!seen.has(lower)) {
-      seen.add(lower);
+    if (!seenOwners.has(lower)) {
+      seenOwners.add(lower);
       owners.push(parsedOwner.data);
     }
     tokens[lower] = token;
   }
 
-  return { owners, tokens };
+  return { owners, tokens, repos, repoTokens };
 }
 
 export function resolveGitHubToken(
   config: AppConfig,
   owner?: string | null,
+  repoName?: string | null,
 ): string | undefined {
+  if (owner && repoName) {
+    const repoToken = (config.ghRepoTokens ?? {})[`${owner.toLowerCase()}/${repoName.toLowerCase()}`];
+    if (repoToken) {
+      return repoToken;
+    }
+  }
   if (owner) {
     const orgToken = (config.ghOrgTokens ?? {})[owner.toLowerCase()];
     if (orgToken) {
@@ -156,13 +246,18 @@ export function resolveGitHubToken(
 }
 
 export function hasAnyGitHubToken(config: AppConfig): boolean {
-  return Boolean(config.ghToken) || Object.keys(config.ghOrgTokens ?? {}).length > 0;
+  return (
+    Boolean(config.ghToken) ||
+    Object.keys(config.ghOrgTokens ?? {}).length > 0 ||
+    Object.keys(config.ghRepoTokens ?? {}).length > 0
+  );
 }
 
 export function collectConfigSecrets(config: AppConfig): Array<string | undefined> {
   return [
     config.ghToken,
     ...Object.values(config.ghOrgTokens ?? {}),
+    ...Object.values(config.ghRepoTokens ?? {}),
     config.orbitAuthToken,
     config.ghorbitAuthToken,
   ];
@@ -214,11 +309,24 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     }
   }
 
+  const ghRepos: ConfiguredRepoRef[] = [];
+  const seenRepos = new Set<string>();
+  for (const repoRef of [...parseGhRepos(parsed.GH_REPOS), ...parsedOrgTokens.repos]) {
+    const key = `${repoRef.owner.toLowerCase()}/${repoRef.name.toLowerCase()}`;
+    if (!seenRepos.has(key)) {
+      seenRepos.add(key);
+      ghRepos.push({ owner: repoRef.owner, name: repoRef.name });
+    }
+  }
+
   return {
     ghToken: parsed.GH_TOKEN,
     ghOwner: parsed.GH_OWNER,
     ghOrgs,
     ghOrgTokens: parsedOrgTokens.tokens,
+    ghRepos,
+    ghRepoTokens: parsedOrgTokens.repoTokens,
+    detectReleasePrs: parsed.DETECT_RELEASE_PRS,
     port: parsed.GHORBIT_PORT,
     host: parsed.GHORBIT_HOST,
     dataDir: parsed.GHORBIT_DATA_DIR,

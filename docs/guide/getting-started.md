@@ -26,9 +26,9 @@ Create a **Fine-grained personal access token** scoped to your target user or or
 Explicitly **do NOT grant** `Administration`, `Secrets`, `Variables`, `Webhooks`, `Deployments`, or any Organization-level permissions. ghOrbit does not require them and enforces least privilege.
 :::
 
-### Multi-Organization Setup (Optional)
+### Multi-Organization & Collaborator Repository Setup (Optional)
 
-You can sync repositories from your personal account and one or more GitHub organizations in the same ghOrbit instance:
+You can sync repositories from your personal account, one or more GitHub organizations, and explicit collaborator/external repositories in the same ghOrbit instance:
 
 - **Fine-grained PATs (recommended)**: Because each fine-grained PAT is scoped to a single **Resource Owner** (user or org), create one PAT per org and configure:
 
@@ -38,6 +38,14 @@ You can sync repositories from your personal account and one or more GitHub orga
   ```
 
   Each org listed in `GH_ORG_TOKENS` is automatically added to sync. Check whether your org enforces a maximum PAT lifetime (e.g., ≤366 days) or requires org admin approval.
+- **Collaborator / external repositories**: To opt in specific external repos without syncing an entire organization, list them in `GH_REPOS` (using `GH_TOKEN` or a matching org token) or provide a repo-scoped `owner/repo=token` entry in `GH_ORG_TOKENS`:
+
+  ```env
+  GH_REPOS=ext-org/shared-lib,octocat/hello-world
+  GH_ORG_TOKENS=your-org=github_pat_org_token,ext-org/shared-lib=github_pat_repo_token
+  ```
+
+  Repo-scoped entries auto-add the repository to sync and take precedence over org tokens and `GH_TOKEN`.
 - **Single classic PAT**: If one classic token already has access across your orgs, list the additional org logins in `GH_ORGS`:
 
   ```env
